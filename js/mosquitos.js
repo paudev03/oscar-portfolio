@@ -420,9 +420,12 @@
      permanent layer. The rivulets are ribbons that grow downwards; each is drawn in the fx layer while it moves
      and stamped onto the permanent layer when it stops, so nothing keeps running afterwards. */
   var PAINTS = ["#c21634", "#6d1230", "#7b1a22", "#f26b5b", "#c4541a", "#e8a317", "#d4a72c", "#6b7a2a", "#0e8f5f", "#8fa58a",
-                "#1ab5b0", "#14606e", "#1f4fbf", "#2a2cb0", "#a58bd6", "#6b3aa8", "#c2227e", "#d9a3a8", "#4a2a1e", "#16151a"];
+                "#1ab5b0", "#14606e", "#1f4fbf", "#2a2cb0", "#a58bd6", "#6b3aa8", "#c2227e", "#d9a3a8", "#4a2a1e", "#16151a",
+                // plain, vivid ones
+                "#e8132b", "#ffd400", "#0a5cff", "#00b140", "#ff7a00", "#ff2d95", "#8a2be2", "#00c2ff", "#7ed321", "#ff4d00"];
   // crimson, burgundy, garnet, coral, burnt orange, amber, mustard, olive, emerald, sage,
-  // turquoise, petrol blue, cobalt, ultramarine, lavender, violet, magenta, dusty rose, chocolate, ink black
+  // turquoise, petrol blue, cobalt, ultramarine, lavender, violet, magenta, dusty rose, chocolate, ink black;
+  // then pure red, yellow, blue, green, orange, hot pink, purple, cyan, lime, vermilion
 
   var ARCH = {                                         // each impact has a temperament
     gold:        { r: 1.65, a: 1.00, runs: [6, 9], len: 1.4, w: 1.15, split: 0.65, drops: [22, 32], sats: [20, 30], gy: 1.18, pools: 4, frags: 0, dark: 0 },
