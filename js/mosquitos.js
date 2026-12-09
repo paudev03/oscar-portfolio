@@ -66,7 +66,7 @@
   }
 
   /* ---------------------------------------------------------------- mosquitos */
-  var mosquitos = [], clock = 0, nextSpawn = 0.2;
+  var mosquitos = [], clock = 0, nextSpawn = 0.2, ptr = { x: -999, y: -999, on: false };
   var SPEED = reduce ? 0.6 : 1;
 
   function spawn() {
@@ -81,7 +81,7 @@
       state: 0, until: clock + rand(1.2, 2.6), th: h, thRate: rand(-0.5, 0.5), dartMul: 1,     // 0 cruise, 1 dart, 2 hover
       dartP: rand(0.15, 0.5), hoverP: rand(0.12, 0.40),                                          // each one has its own temperament
       bobF: rand(3.2, 6.2), bobA: rand(1.0, 3.0), ph: rand(0, TAU), flapF: rand(24, 32), flap: rand(0, TAU),
-      face: Math.cos(h) >= 0 ? 1 : -1, pitch: 0, kick: 0,
+      face: Math.cos(h) >= 0 ? 1 : -1, pitch: 0, kick: 0, reactAt: 0,
       age: 0, life: rand(30, 52), entered: false, leaving: false
     });
   }
@@ -110,6 +110,15 @@
     } else if (!m.entered) {                          // coming in
       dx = Math.cos(m.th) * m.base; dy = Math.sin(m.th) * m.base;
     } else {
+      if (ptr.on && clock > m.reactAt) {               // the cursor comes close: it notices, and darts away
+        var rx = m.x - ptr.x, ry = m.y - ptr.y;
+        if (rx * rx + ry * ry < 150 * 150) {
+          m.state = 1; m.until = clock + rand(0.2, 0.36); m.dartMul = rand(2.6, 3.4);
+          m.th = Math.atan2(ry, rx) + rand(-0.45, 0.45);
+          m.kick = (Math.cos(m.th) >= 0 ? 1 : -1) * 0.22 * (Math.sin(m.th) >= 0 ? 1 : -1);
+          m.reactAt = clock + rand(0.9, 1.7);
+        }
+      }
       if (clock >= m.until) nextState(m);
       if (m.state === 0) {                            // cruise: a lazy arc, speed that breathes
         m.th += m.thRate * dt;
@@ -141,17 +150,33 @@
   }
 
   /* ---- drawing: a mosquito from the side, drawn along its length S ------------------------------------------- */
-  function leg(c, S, hx, hy, a1, a2, a3, wob, w) {
+  /* Black and white only, in the spirit of the reference collage: a heavy ink outline, a boldly banded abdomen,
+     a spiral eye, a halftone-dotted thorax, banded legs, wings drawn in fine ink over white. */
+  var INK = "#121110", PAPER = "#f7f6f2";
+
+  function band(c, x0, y0, x1, y1, k0, k1, w) {       // a pale ring on a dark leg segment
+    c.strokeStyle = PAPER; c.lineWidth = w * 0.62;
+    c.beginPath(); c.moveTo(x0 + (x1 - x0) * k0, y0 + (y1 - y0) * k0); c.lineTo(x0 + (x1 - x0) * k1, y0 + (y1 - y0) * k1); c.stroke();
+  }
+
+  function leg(c, S, hx, hy, a1, a2, a3, wob, w, alpha) {
     var L1 = 0.27 * S, L2 = 0.36 * S, L3 = 0.30 * S;
     var x1 = hx + Math.cos(a1) * L1, y1 = hy + Math.sin(a1) * L1;
     var x2 = x1 + Math.cos(a2 + wob) * L2, y2 = y1 + Math.sin(a2 + wob) * L2;
     var x3 = x2 + Math.cos(a3 + wob * 1.6) * L3, y3 = y2 + Math.sin(a3 + wob * 1.6) * L3;
-    c.lineWidth = w * 1.25; c.beginPath(); c.moveTo(hx, hy); c.lineTo(x1, y1); c.stroke();
+    c.globalAlpha *= alpha;
+    c.strokeStyle = INK;
+    c.lineWidth = w * 1.3; c.beginPath(); c.moveTo(hx, hy); c.lineTo(x1, y1); c.stroke();
     c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
-    c.lineWidth = w * 0.7; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x3, y3); c.stroke();
+    c.lineWidth = w * 0.72; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x3, y3); c.stroke();
+    band(c, hx, hy, x1, y1, 0.52, 0.60, w * 1.3);
+    band(c, x1, y1, x2, y2, 0.30, 0.38, w); band(c, x1, y1, x2, y2, 0.66, 0.74, w);
+    band(c, x2, y2, x3, y3, 0.40, 0.50, w * 0.72); band(c, x2, y2, x3, y3, 0.78, 0.86, w * 0.72);
+    c.beginPath(); c.arc(x2, y2, w * 0.7, 0, TAU); c.fillStyle = INK; c.fill();                       // the knee
+    c.globalAlpha /= alpha;
   }
 
-  function wing(c, S, ang, alpha, k) {
+  function wing(c, S, ang, alpha, k, detail) {
     c.save();
     c.translate(0.005 * S, -0.095 * S);
     c.rotate(ang);
@@ -160,17 +185,32 @@
     c.moveTo(0, 0);
     c.bezierCurveTo(0.10 * S, -0.075 * S, 0.46 * S, -0.075 * S, 0.66 * S, -0.004 * S);
     c.bezierCurveTo(0.46 * S, 0.052 * S, 0.10 * S, 0.050 * S, 0, 0);
-    c.fillStyle = "rgba(205, 220, 236, " + (0.30 * alpha) + ")";
+    c.fillStyle = "rgba(255, 255, 255, " + (0.55 * alpha) + ")";
     c.fill();
-    c.strokeStyle = "rgba(55, 66, 78, " + (0.50 * alpha) + ")";
-    c.lineWidth = Math.max(0.7, S * 0.007);
+    c.strokeStyle = "rgba(18, 17, 16, " + (0.85 * alpha) + ")";
+    c.lineWidth = Math.max(0.8, S * 0.011);
     c.stroke();
-    c.beginPath(); c.moveTo(0.02 * S, 0); c.lineTo(0.60 * S, -0.004 * S);       // the main vein
-    c.strokeStyle = "rgba(55, 66, 78, " + (0.38 * alpha) + ")";
-    c.lineWidth = Math.max(0.6, S * 0.005);
-    c.stroke();
+    if (detail) {                                      // veins and a fine scribble of ink, like the marker hatching of the reference
+      c.strokeStyle = "rgba(18, 17, 16, " + (0.7 * alpha) + ")";
+      c.lineWidth = Math.max(0.6, S * 0.006);
+      c.beginPath(); c.moveTo(0.02 * S, 0); c.lineTo(0.60 * S, -0.004 * S); c.stroke();
+      c.beginPath(); c.moveTo(0.08 * S, -0.012 * S); c.lineTo(0.50 * S, -0.045 * S); c.moveTo(0.10 * S, 0.008 * S); c.lineTo(0.50 * S, 0.034 * S); c.stroke();
+      c.strokeStyle = "rgba(18, 17, 16, " + (0.42 * alpha) + ")";
+      c.lineWidth = Math.max(0.5, S * 0.0045);
+      c.beginPath();
+      c.moveTo(0.12 * S, -0.03 * S);
+      for (var z = 1; z <= 9; z++) c.lineTo((0.12 + z * 0.048) * S, (z % 2 ? -0.012 : -0.04) * S);
+      c.stroke();
+      c.beginPath();
+      c.moveTo(0.12 * S, 0.026 * S);
+      for (var z2 = 1; z2 <= 9; z2++) c.lineTo((0.12 + z2 * 0.046) * S, (z2 % 2 ? 0.008 : 0.032) * S);
+      c.stroke();
+    }
     c.restore();
   }
+
+  var DOTS = [[-0.04, -0.06, 0.012], [0.02, -0.075, 0.009], [0.08, -0.05, 0.011], [-0.07, -0.01, 0.009], [0.0, -0.02, 0.013],
+              [0.07, -0.005, 0.009], [-0.03, 0.04, 0.010], [0.04, 0.035, 0.008], [0.10, 0.02, 0.007]];
 
   function drawMosquito(c, m, alpha, grow) {
     var S = m.size * (grow || 1), t = clock, ph = m.ph;
@@ -185,14 +225,13 @@
     var wob0 = Math.sin(t * 2.6 + ph) * 0.12, wob1 = Math.sin(t * 2.9 + ph + 1.7) * 0.12, wob2 = Math.sin(t * 2.3 + ph + 3.1) * 0.14;
     var base = Math.PI + 0.38, amp = 0.62, fl = Math.sin(m.flap);
 
-    // the legs and the wing on the far side, a little fainter
-    c.strokeStyle = "rgba(40, 35, 31, 0.5)";
-    leg(c, S, 0.09 * S, 0.06 * S, 0.50, 1.25, 1.70, wob0 + 0.1, S * 0.011);
-    leg(c, S, 0.01 * S, 0.07 * S, 1.30, 1.95, 2.30, wob1 + 0.1, S * 0.011);
-    leg(c, S, -0.06 * S, 0.07 * S, 2.05, 2.55, 2.85, wob2 + 0.1, S * 0.011);
-    wing(c, S, base + 0.16 + amp * 0.8 * Math.sin(m.flap + 0.9), 0.6, 0.92);
+    // the far side: legs and wing, fainter
+    leg(c, S, 0.09 * S, 0.06 * S, 0.50, 1.25, 1.70, wob0 + 0.1, S * 0.012, 0.5);
+    leg(c, S, 0.01 * S, 0.07 * S, 1.30, 1.95, 2.30, wob1 + 0.1, S * 0.012, 0.5);
+    leg(c, S, -0.06 * S, 0.07 * S, 2.05, 2.55, 2.85, wob2 + 0.1, S * 0.012, 0.5);
+    wing(c, S, base + 0.16 + amp * 0.8 * Math.sin(m.flap + 0.9), 0.55, 0.92, false);
 
-    // the abdomen: long, thin, tapering, with pale bands, drooping a little
+    // the abdomen: long and thin, white with bold black bands, bristles along the back
     var N = 14, i, tt, cxs, cys, ws, top = [], bot = [];
     for (i = 0; i <= N; i++) {
       tt = i / N;
@@ -204,36 +243,58 @@
     for (i = 1; i <= N; i++) c.lineTo(top[i][0], top[i][1]);
     for (i = N; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
     c.closePath();
-    var g = c.createLinearGradient(0, -0.07 * S, 0, 0.09 * S);
-    g.addColorStop(0, "#2a2420"); g.addColorStop(1, "#4a4038");
-    c.fillStyle = g; c.fill();
-    c.strokeStyle = "rgba(196, 188, 172, 0.55)";
-    c.lineWidth = 0.018 * S;
-    [0.30, 0.50, 0.70].forEach(function (b) {
-      var k = Math.round(b * N), tp = top[k], bt = bot[k];
-      c.beginPath(); c.moveTo(tp[0], tp[1] + 0.004 * S); c.lineTo(bt[0], bt[1] - 0.004 * S); c.stroke();
+    c.fillStyle = PAPER; c.fill();
+    c.fillStyle = INK;
+    [[0, 2], [4, 6], [8, 10], [12, 14]].forEach(function (r) {
+      c.beginPath(); c.moveTo(top[r[0]][0], top[r[0]][1]);
+      for (var j = r[0] + 1; j <= r[1]; j++) c.lineTo(top[j][0], top[j][1]);
+      for (var q = r[1]; q >= r[0]; q--) c.lineTo(bot[q][0], bot[q][1]);
+      c.closePath(); c.fill();
     });
+    c.strokeStyle = "rgba(18, 17, 16, 0.55)"; c.lineWidth = 0.005 * S;                              // fine hatching in the pale bands
+    [3, 7, 11].forEach(function (k) {
+      for (var h = -1; h <= 1; h++) {
+        var hx = top[k][0] + h * 0.012 * S, hy = top[k][1] + 0.012 * S, hy2 = bot[k][1] - 0.012 * S;
+        c.beginPath(); c.moveTo(hx + 0.01 * S, hy); c.lineTo(hx - 0.01 * S, hy2); c.stroke();
+      }
+    });
+    c.strokeStyle = INK; c.lineWidth = 0.014 * S;
+    c.beginPath(); c.moveTo(top[0][0], top[0][1]);
+    for (i = 1; i <= N; i++) c.lineTo(top[i][0], top[i][1]);
+    for (i = N; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
+    c.closePath(); c.stroke();
+    c.lineWidth = 0.006 * S;
+    for (i = 1; i < N; i += 2) { c.beginPath(); c.moveTo(top[i][0], top[i][1]); c.lineTo(top[i][0] - 0.004 * S, top[i][1] - 0.024 * S); c.stroke(); }
     // the little balancing organ behind the thorax
-    c.strokeStyle = "rgba(40, 35, 31, 0.8)"; c.lineWidth = 0.008 * S;
-    c.beginPath(); c.moveTo(-0.07 * S, 0.01 * S); c.lineTo(-0.115 * S, 0.055 * S); c.stroke();
-    c.fillStyle = "#2a2420"; c.beginPath(); c.arc(-0.118 * S, 0.058 * S, 0.012 * S, 0, TAU); c.fill();
-
-    // thorax (humped), head, eye
-    c.fillStyle = "#352d28";
-    c.beginPath(); c.ellipse(0.03 * S, -0.018 * S, 0.125 * S, 0.105 * S, -0.1, 0, TAU); c.fill();
-    c.strokeStyle = "rgba(255, 255, 255, 0.13)"; c.lineWidth = 0.012 * S;
-    c.beginPath(); c.arc(0.025 * S, -0.02 * S, 0.092 * S, Math.PI * 1.12, Math.PI * 1.62); c.stroke();
-    c.fillStyle = "#221d1a";
-    c.beginPath(); c.arc(0.185 * S, 0.004 * S, 0.052 * S, 0, TAU); c.fill();
-    c.fillStyle = "#0f0d0c";
-    c.beginPath(); c.ellipse(0.195 * S, -0.006 * S, 0.030 * S, 0.034 * S, 0, 0, TAU); c.fill();
-
-    // the proboscis, long and straight, pointing a little down; two palps beside it; two feathery antennae
-    c.strokeStyle = "#1b1715";
-    c.lineWidth = 0.018 * S; c.beginPath(); c.moveTo(0.225 * S, 0.014 * S); c.lineTo(0.40 * S, 0.046 * S); c.stroke();
-    c.lineWidth = 0.011 * S; c.beginPath(); c.moveTo(0.40 * S, 0.046 * S); c.lineTo(0.62 * S, 0.087 * S); c.stroke();
     c.lineWidth = 0.009 * S;
-    c.beginPath(); c.moveTo(0.215 * S, 0.026 * S); c.lineTo(0.37 * S, 0.062 * S); c.stroke();
+    c.beginPath(); c.moveTo(-0.07 * S, 0.01 * S); c.lineTo(-0.115 * S, 0.055 * S); c.stroke();
+    c.fillStyle = INK; c.beginPath(); c.arc(-0.118 * S, 0.058 * S, 0.014 * S, 0, TAU); c.fill();
+
+    // the thorax: humped, black, with a halftone of white dots and a pale highlight
+    c.fillStyle = INK;
+    c.beginPath(); c.ellipse(0.03 * S, -0.018 * S, 0.125 * S, 0.105 * S, -0.1, 0, TAU); c.fill();
+    c.fillStyle = PAPER;
+    DOTS.forEach(function (d) { c.beginPath(); c.arc((0.03 + d[0]) * S, (-0.018 + d[1]) * S, d[2] * S, 0, TAU); c.fill(); });
+    c.strokeStyle = "rgba(247, 246, 242, 0.7)"; c.lineWidth = 0.009 * S;
+    c.beginPath(); c.arc(0.025 * S, -0.02 * S, 0.092 * S, Math.PI * 1.12, Math.PI * 1.55); c.stroke();
+
+    // the head: black, with a spiral eye
+    c.fillStyle = INK;
+    c.beginPath(); c.arc(0.185 * S, 0.004 * S, 0.056 * S, 0, TAU); c.fill();
+    c.strokeStyle = PAPER; c.lineWidth = 0.006 * S;
+    c.beginPath();
+    for (i = 0; i <= 22; i++) { var sa = i * 0.55, sr = (0.004 + i * 0.0011) * S; var sx = 0.195 * S + Math.cos(sa) * sr, sy = -0.004 * S + Math.sin(sa) * sr; if (i) c.lineTo(sx, sy); else c.moveTo(sx, sy); }
+    c.stroke();
+
+    // the proboscis: long, straight, thinning, pointing a little down; palps with ticks; two feathery antennae
+    c.strokeStyle = INK;
+    c.lineWidth = 0.021 * S; c.beginPath(); c.moveTo(0.225 * S, 0.014 * S); c.lineTo(0.40 * S, 0.046 * S); c.stroke();
+    c.lineWidth = 0.012 * S; c.beginPath(); c.moveTo(0.40 * S, 0.046 * S); c.lineTo(0.63 * S, 0.089 * S); c.stroke();
+    c.lineWidth = 0.009 * S;
+    c.beginPath(); c.moveTo(0.215 * S, 0.028 * S); c.lineTo(0.37 * S, 0.064 * S); c.stroke();
+    c.lineWidth = 0.005 * S;
+    for (i = 1; i <= 4; i++) { var px = 0.215 * S + i * 0.04 * S, py = 0.028 * S + i * 0.009 * S; c.beginPath(); c.moveTo(px, py); c.lineTo(px - 0.004 * S, py + 0.02 * S); c.stroke(); }
+    c.lineWidth = 0.009 * S;
     c.beginPath(); c.moveTo(0.21 * S, -0.03 * S); c.quadraticCurveTo(0.27 * S, -0.10 * S, 0.37 * S, -0.125 * S); c.stroke();
     c.beginPath(); c.moveTo(0.205 * S, -0.036 * S); c.quadraticCurveTo(0.25 * S, -0.115 * S, 0.33 * S, -0.158 * S); c.stroke();
     c.lineWidth = 0.005 * S;
@@ -242,16 +303,15 @@
       c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax + 0.004 * S, ay - 0.026 * S); c.stroke();
     }
 
-    // the legs on the near side
-    c.strokeStyle = "rgba(34, 29, 26, 0.92)";
-    leg(c, S, 0.10 * S, 0.075 * S, 0.62, 1.40, 1.80, wob1, S * 0.013);
-    leg(c, S, 0.02 * S, 0.085 * S, 1.22, 1.85, 2.25, wob2, S * 0.013);
-    leg(c, S, -0.06 * S, 0.08 * S, 1.95, 2.50, 2.80, wob0, S * 0.013);
+    // the near side: legs
+    leg(c, S, 0.10 * S, 0.075 * S, 0.62, 1.40, 1.80, wob1, S * 0.014, 1);
+    leg(c, S, 0.02 * S, 0.085 * S, 1.22, 1.85, 2.25, wob2, S * 0.014, 1);
+    leg(c, S, -0.06 * S, 0.08 * S, 1.95, 2.50, 2.80, wob0, S * 0.014, 1);
 
-    // the near wing: a blurred fan for the beat, and the wing itself at the current angle
+    // the near wing: a faint fan for the beat, and the wing itself, in fine ink over white
     var a0 = base + amp * fl;
-    wing(c, S, base - amp, 0.18, 1); wing(c, S, base, 0.18, 1); wing(c, S, base + amp, 0.18, 1);
-    wing(c, S, a0, 1, 1);
+    wing(c, S, base - amp, 0.16, 1, false); wing(c, S, base, 0.16, 1, false); wing(c, S, base + amp, 0.16, 1, false);
+    wing(c, S, a0, 1, 1, true);
     c.restore();
   }
 
@@ -464,10 +524,12 @@
     splash(mosquitos.splice(i, 1)[0]);
   });
 
+  fxCv.addEventListener("pointerleave", function () { ptr.on = false; });
   var overOne = false;
   fxCv.addEventListener("pointermove", function (e) {
     if (e.pointerType === "touch") return;
     var p = pos(e), over = hit(p[0], p[1]) >= 0;
+    ptr.x = p[0]; ptr.y = p[1]; ptr.on = true;
     if (over !== overOne) { overOne = over; fxCv.style.cursor = over ? "pointer" : "default"; }
   }, { passive: true });
 
