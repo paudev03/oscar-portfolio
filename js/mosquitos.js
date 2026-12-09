@@ -30,7 +30,6 @@
   var hEl = document.getElementById("mq-h"), mEl = document.getElementById("mq-m"), sEl = document.getElementById("mq-s");
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  var PALETTE = ["#e0332b", "#151413", "#f5c518", "#2fa84f", "#2563eb"];   // red, black, yellow, green, blue
   var TAU = Math.PI * 2;
 
   function rand(a, b) { return a + Math.random() * (b - a); }
@@ -316,117 +315,230 @@
   }
 
   /* ---------------------------------------------------------------- paint */
-  var growing = [], drops = [], pops = [], runs = [];
+  /* Liquid paint on a pane of glass. Each splat is painted once into its own small canvas: a thin film, a main
+     puddle that is denser in the middle and translucent at the edge, darker pools and paler patches inside, a
+     darker rim where the liquid meets the glass, a soft glint, a few speckles, and small uneven droplets around
+     it. The canvas is then scaled in (a quick expansion that creeps a little) and finally stamped onto the
+     permanent layer. The rivulets are ribbons that grow downwards; each is drawn in the fx layer while it moves
+     and stamped onto the permanent layer when it stops, so nothing keeps running afterwards. */
+  var PAINTS = ["#c21634", "#6d1230", "#7b1a22", "#f26b5b", "#c4541a", "#e8a317", "#d4a72c", "#6b7a2a", "#0e8f5f", "#8fa58a",
+                "#1ab5b0", "#14606e", "#1f4fbf", "#2a2cb0", "#a58bd6", "#6b3aa8", "#c2227e", "#d9a3a8", "#4a2a1e", "#16151a"];
+  // crimson, burgundy, garnet, coral, burnt orange, amber, mustard, olive, emerald, sage,
+  // turquoise, petrol blue, cobalt, ultramarine, lavender, violet, magenta, dusty rose, chocolate, ink black
 
-  function rBlob(n, wob) {                             // an uneven outline: a few soft lobes plus a little roughness
-    var p1 = rand(0, TAU), p2 = rand(0, TAU), p3 = rand(0, TAU), a1 = rand(0.10, 0.22), a2 = rand(0.06, 0.16), a3 = rand(0.04, 0.10), out = [];
-    for (var i = 0; i < n; i++) {
-      var a = i / n * TAU;
-      out.push(clamp(1 + a1 * Math.sin(2 * a + p1) + a2 * Math.sin(3 * a + p2) + a3 * Math.sin(5 * a + p3) + rand(-wob, wob), 0.55, 1.5));
+  var ARCH = {                                         // each impact has a temperament
+    dense:       { r: 0.85, a: 1.00, runs: [2, 4], len: 0.6, w: 1.3,  split: 0.10, drops: [8, 12],  sats: [6, 10],  gy: 1.05, pools: 3, frags: 0, dark: 0 },
+    runny:       { r: 0.95, a: 0.95, runs: [5, 8], len: 1.35, w: 0.8, split: 0.65, drops: [10, 16], sats: [8, 14],  gy: 1.20, pools: 2, frags: 0, dark: 0 },
+    scattered:   { r: 0.80, a: 0.90, runs: [1, 3], len: 0.7, w: 0.8,  split: 0.10, drops: [18, 28], sats: [18, 30], gy: 1.00, pools: 1, frags: 4, dark: 0 },
+    translucent: { r: 1.15, a: 0.55, runs: [3, 5], len: 1.0, w: 0.9,  split: 0.30, drops: [8, 14],  sats: [8, 14],  gy: 1.10, pools: 2, frags: 0, dark: 0 },
+    deep:        { r: 1.00, a: 1.10, runs: [3, 6], len: 0.9, w: 1.15, split: 0.25, drops: [10, 16], sats: [8, 12],  gy: 1.08, pools: 3, frags: 0, dark: -0.08 }
+  };
+  var ARCH_KEYS = ["dense", "dense", "runny", "runny", "scattered", "scattered", "translucent", "translucent", "deep"];
+
+  function randInt(a, b) { return Math.floor(rand(a, b + 1)); }
+
+  /* colour helpers: tonal variations of one paint */
+  function toHsl(hex) {
+    var n = parseInt(hex.slice(1), 16), r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, h = 0, sat = 0, d = mx - mn;
+    if (d) {
+      sat = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h /= 6;
     }
-    return out;
+    return [h, sat, l];
+  }
+  function hue2(p, q, t) { if (t < 0) t += 1; if (t > 1) t -= 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < 1 / 2 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; }
+  function tone(hsl, dl, ds, dh) {
+    var h = (hsl[0] + (dh || 0) + 1) % 1, sat = clamp(hsl[1] + (ds || 0), 0, 1), l = clamp(hsl[2] + dl, 0.04, 0.96), r, g, b;
+    if (!sat) { r = g = b = l; }
+    else { var q = l < 0.5 ? l * (1 + sat) : l + sat - l * sat, p2 = 2 * l - q; r = hue2(p2, q, h + 1 / 3); g = hue2(p2, q, h); b = hue2(p2, q, h - 1 / 3); }
+    return Math.round(r * 255) + "," + Math.round(g * 255) + "," + Math.round(b * 255);
+  }
+  function rgba(rgb, a) { return "rgba(" + rgb + "," + clamp(a, 0, 1).toFixed(3) + ")"; }
+
+  /* an uneven, star-shaped outline as a function of the angle: soft lobes, a few bumps, smooth roughness */
+  function makeShape(amount) {
+    var K = 22, ctl = [], i, lobes = [];
+    for (i = 0; i < K; i++) ctl.push(rand(-1, 1));
+    for (i = 0; i < randInt(2, 4); i++) lobes.push({ a: rand(0, TAU), amp: rand(0.18, 0.55) * amount, wid: rand(0.22, 0.5) });
+    var p1 = rand(0, TAU), p2 = rand(0, TAU), p3 = rand(0, TAU), a1 = rand(0.07, 0.18) * amount, a2 = rand(0.05, 0.13) * amount, a3 = rand(0.03, 0.09) * amount, jit = 0.09 * amount;
+    return function (th) {
+      var u = (th % TAU + TAU) % TAU / TAU * K, i0 = Math.floor(u) % K, i1 = (i0 + 1) % K, t = u - Math.floor(u), s2 = (1 - Math.cos(Math.PI * t)) / 2;
+      var f = 1 + a1 * Math.sin(2 * th + p1) + a2 * Math.sin(3 * th + p2) + a3 * Math.sin(5 * th + p3) + (ctl[i0] * (1 - s2) + ctl[i1] * s2) * jit;
+      for (var j = 0; j < lobes.length; j++) { var d = Math.atan2(Math.sin(th - lobes[j].a), Math.cos(th - lobes[j].a)) / lobes[j].wid; f += lobes[j].amp * Math.exp(-d * d); }
+      return clamp(f, 0.5, 2.0);
+    };
   }
 
-  function makeSplat(x, y, color) {
-    var phi = rand(0, TAU), r = rand(20, 36), i;
-    var lobes = [];                                    // small blobs fused to the main one
-    for (i = 0; i < (rand(2, 4) | 0); i++) { var la = phi + rand(-1.4, 1.4) + (Math.random() < 0.4 ? Math.PI : 0); lobes.push({ a: la, d: rand(0.65, 1.0), r: rand(0.32, 0.6), rad: rBlob(12, 0.1) }); }
-    var spikes = [], n = (rand(7, 12)) | 0;
-    for (i = 0; i < n; i++) {
-      var a = Math.random() < 0.6 ? phi + (Math.random() + Math.random() + Math.random() - 1.5) * 1.8 : rand(0, TAU);
-      var len = 0.35 + Math.pow(Math.random(), 2) * 2.0;
-      spikes.push({ a: a, len: len, w: rand(0.09, 0.2), bead: Math.random() < 0.55 ? rand(0.8, 1.3) : 0, br: rand(0.07, 0.15) });
-    }
-    var sats = [];
-    for (i = 0; i < (rand(14, 26) | 0); i++) {
-      var sa = Math.random() < 0.55 ? phi + rand(-1.1, 1.1) : rand(0, TAU);
-      sats.push({ a: sa, d: 1.3 + Math.pow(Math.random(), 1.2) * 1.9, r: 0.03 + Math.pow(Math.random(), 3) * 0.14 });
-    }
-    return { x: x, y: y, r: r, color: color, rad: rBlob(22, 0.07), lobes: lobes, spikes: spikes, sats: sats, age: 0 };
-  }
-
-  function blobPath(c, x, y, r, rad) {
-    var N = rad.length, pts = [], i;
-    for (i = 0; i < N; i++) { var a = i / N * TAU; pts.push([x + Math.cos(a) * r * rad[i], y + Math.sin(a) * r * rad[i]]); }
+  function shapePath(c, cx, cy, r, f, gy, k) {
+    var N = 72, pts = [], i;
+    for (i = 0; i < N; i++) { var th = i / N * TAU, rr = r * k * f(th); pts.push([cx + Math.cos(th) * rr, cy + Math.sin(th) * rr * gy]); }
     c.beginPath();
     c.moveTo((pts[N - 1][0] + pts[0][0]) / 2, (pts[N - 1][1] + pts[0][1]) / 2);
     for (i = 0; i < N; i++) { var p = pts[i], q = pts[(i + 1) % N]; c.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); }
     c.closePath();
   }
 
-  function drawSplat(c, sp, g) {
-    var x = sp.x, y = sp.y, r = sp.r * g;
-    c.save();
-    c.fillStyle = sp.color;
-    blobPath(c, x, y, r, sp.rad); c.fill();
-    sp.lobes.forEach(function (l) { blobPath(c, x + Math.cos(l.a) * r * l.d, y + Math.sin(l.a) * r * l.d, r * l.r, l.rad); c.fill(); });
-    sp.spikes.forEach(function (s) {                   // splashes: tapered, thinning out, often ending in a bead
-      var ca = Math.cos(s.a), sa = Math.sin(s.a), w = r * s.w * 1.4, e = r * (1 + s.len * 0.62);
-      var bx = x + ca * r * 0.6, by = y + sa * r * 0.6;
-      var mx = x + ca * (r + (e - r) * 0.5), my = y + sa * (r + (e - r) * 0.5);
-      c.beginPath();
-      c.moveTo(bx - sa * w, by + ca * w);
-      c.quadraticCurveTo(mx - sa * w * 0.4, my + ca * w * 0.4, x + ca * e, y + sa * e);
-      c.quadraticCurveTo(mx + sa * w * 0.4, my - ca * w * 0.4, bx + sa * w, by - ca * w);
-      c.closePath(); c.fill();
-      if (s.bead) { c.beginPath(); c.arc(x + ca * (e + r * s.bead * 0.22), y + sa * (e + r * s.bead * 0.22), Math.max(1, r * s.br), 0, TAU); c.fill(); }
+  function softBlob(c, x, y, rx, ry, rot, rgb, a0) {   // a soft patch of density: strongest at the middle, gone at the edge
+    c.save(); c.translate(x, y); c.rotate(rot); c.scale(1, ry / rx);
+    var g = c.createRadialGradient(0, 0, 0, 0, 0, rx);
+    g.addColorStop(0, rgba(rgb, a0)); g.addColorStop(1, rgba(rgb, 0));
+    c.fillStyle = g; c.beginPath(); c.arc(0, 0, rx, 0, TAU); c.fill(); c.restore();
+  }
+
+  function microPuddle(c, x, y, rx, ry, ang, col, alpha) {   // a small uneven droplet that has landed
+    var n = 10, pts = [], i, ca = Math.cos(ang), sa = Math.sin(ang);
+    for (i = 0; i < n; i++) { var th = i / n * TAU, j = rand(0.82, 1.18), px = Math.cos(th) * rx * j, py = Math.sin(th) * ry * j; pts.push([x + px * ca - py * sa, y + px * sa + py * ca]); }
+    c.beginPath();
+    c.moveTo((pts[n - 1][0] + pts[0][0]) / 2, (pts[n - 1][1] + pts[0][1]) / 2);
+    for (i = 0; i < n; i++) { var p = pts[i], q = pts[(i + 1) % n]; c.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); }
+    c.closePath();
+    c.fillStyle = rgba(col.main, 0.66 * alpha * col.k); c.fill();
+    c.strokeStyle = rgba(col.rim, 0.45 * alpha); c.lineWidth = Math.max(0.5, rx * 0.12); c.stroke();
+    if (rx > 2.2) { c.fillStyle = "rgba(255,255,255," + (0.28 * alpha) + ")"; c.beginPath(); c.ellipse(x - rx * 0.3, y - ry * 0.3, rx * 0.22, ry * 0.15, -0.6, 0, TAU); c.fill(); }
+  }
+
+  /* ---- one impact -------------------------------------------------------------------------------------------- */
+  function makePaint(x, y) {
+    var hex = PAINTS[(Math.random() * PAINTS.length) | 0], hsl = toHsl(hex), key = ARCH_KEYS[(Math.random() * ARCH_KEYS.length) | 0], A = ARCH[key];
+    var dk = A.dark;
+    return {
+      x: x, y: y, r: rand(22, 34) * A.r, A: A, hsl: hsl, shape: makeShape(rand(0.8, 1.3)), phi: rand(0, TAU), age: 0, img: null, size: 0,
+      k: hsl[2] < 0.25 ? 1.3 : 1,                     // dark inks are denser
+      col: { k: hsl[2] < 0.25 ? 1.3 : 1, main: tone(hsl, dk, 0, rand(-0.012, 0.012)), deep: tone(hsl, dk - 0.11, 0.04), pale: tone(hsl, 0.2, -0.12), rim: tone(hsl, dk - 0.15, 0.05) }
+    };
+  }
+
+  function renderPaint(pt) {                           // painted once, at full size, into a small canvas
+    var A = pt.A, r = pt.r, E = Math.ceil(r * 3.9), size = E * 2, cv = document.createElement("canvas");
+    cv.width = size * dpr; cv.height = size * dpr;
+    var c = cv.getContext("2d"); c.scale(dpr, dpr);
+    var col = pt.col, a = Math.min(1.15, A.a * pt.k), cx = E, cy = E, gy = A.gy, f = pt.shape, i;
+    pt.img = cv; pt.size = size;
+
+    // fragments (a scattered impact breaks up into several small puddles) or one main puddle
+    var parts = [{ x: cx, y: cy, r: r, f: f }];
+    if (A.frags) { parts = []; for (i = 0; i < A.frags; i++) { var fa = pt.phi + rand(-1.6, 1.6), fd = i ? rand(0.5, 1.2) * r : 0; parts.push({ x: cx + Math.cos(fa) * fd, y: cy + Math.sin(fa) * fd, r: r * (i ? rand(0.32, 0.6) : 0.62), f: makeShape(1.2) }); } }
+
+    parts.forEach(function (q) {
+      // the thin film around the puddle
+      shapePath(c, q.x, q.y, q.r, q.f, gy, 1.14); c.fillStyle = rgba(col.main, 0.10 * a); c.fill();
+      // the puddle: translucent at the edge, denser in the middle
+      shapePath(c, q.x, q.y, q.r, q.f, gy, 1);
+      var g = c.createRadialGradient(q.x - q.r * 0.1, q.y - q.r * 0.1, 0, q.x, q.y, q.r * 1.35);
+      g.addColorStop(0, rgba(col.main, 0.80 * a)); g.addColorStop(0.62, rgba(col.main, 0.62 * a)); g.addColorStop(1, rgba(col.main, 0.44 * a));
+      c.fillStyle = g; c.fill();
+      // where the paint gathered, and where it is thin
+      for (i = 0; i < A.pools; i++) { var pa = rand(0, TAU), pd = rand(0, 0.5) * q.r; softBlob(c, q.x + Math.cos(pa) * pd, q.y + Math.sin(pa) * pd * gy, q.r * rand(0.35, 0.6), q.r * rand(0.28, 0.5), rand(0, Math.PI), col.deep, 0.5 * a); }
+      for (i = 0; i < 2; i++) { var ta = rand(0, TAU), td = rand(0.2, 0.7) * q.r; softBlob(c, q.x + Math.cos(ta) * td, q.y + Math.sin(ta) * td * gy, q.r * rand(0.25, 0.45), q.r * rand(0.18, 0.32), rand(0, Math.PI), col.pale, 0.30); }
+      // the rim, where the liquid meets the glass
+      shapePath(c, q.x, q.y, q.r, q.f, gy, 1);
+      c.strokeStyle = rgba(col.rim, 0.55 * a); c.lineWidth = rand(0.9, 1.5); c.stroke();
+      shapePath(c, q.x, q.y, q.r, q.f, gy, 0.93);
+      c.strokeStyle = "rgba(255,255,255,0.07)"; c.lineWidth = 1.2; c.stroke();
+      // a soft glint, not a mirror
+      c.strokeStyle = "rgba(255,255,255,0.26)"; c.lineWidth = Math.max(1, q.r * 0.06); c.lineCap = "round";
+      c.beginPath(); c.arc(q.x, q.y, q.r * 0.72, Math.PI * 1.08, Math.PI * 1.42); c.stroke();
+      c.fillStyle = "rgba(255,255,255,0.30)"; c.beginPath(); c.ellipse(q.x - q.r * 0.34, q.y - q.r * 0.4 * gy, q.r * 0.08, q.r * 0.05, -0.7, 0, TAU); c.fill();
+      // a fine speckle: tiny differences in density
+      for (i = 0; i < 26; i++) {
+        var sa = rand(0, TAU), sr = Math.sqrt(Math.random()) * 0.85 * q.f(sa) * q.r;
+        c.fillStyle = Math.random() < 0.5 ? "rgba(255,255,255,0.07)" : rgba(col.deep, 0.10);
+        c.beginPath(); c.arc(q.x + Math.cos(sa) * sr, q.y + Math.sin(sa) * sr * gy, rand(0.4, 1.4), 0, TAU); c.fill();
+      }
     });
-    sp.sats.forEach(function (s) {
-      c.beginPath(); c.arc(x + Math.cos(s.a) * r * s.d, y + Math.sin(s.a) * r * s.d, Math.max(0.8, r * s.r), 0, TAU); c.fill();
-    });
-    c.globalAlpha = sp.color === "#151413" ? 0.10 : 0.2;     // a small wet glint
-    c.fillStyle = "#ffffff";
-    c.beginPath(); c.ellipse(x - r * 0.25, y - r * 0.28, r * 0.24, r * 0.15, -0.6, 0, TAU); c.fill();
-    c.restore();
+
+    // small uneven droplets around it, more to one side, elongated away from the impact
+    var ns = randInt(A.sats[0], A.sats[1]);
+    for (i = 0; i < ns; i++) {
+      var ang = Math.random() < 0.55 ? pt.phi + rand(-1.2, 1.2) : rand(0, TAU), dist = r * (1.35 + Math.pow(Math.random(), 1.2) * 1.9);
+      var rr = 0.8 + Math.pow(Math.random(), 3) * 5.5;
+      var x = cx + Math.cos(ang) * dist, y = cy + Math.sin(ang) * dist;
+      if (x > 4 && x < size - 4 && y > 4 && y < size - 4) microPuddle(c, x, y, rr * 1.2, rr * 0.8, ang, col, rand(0.8, 1));
+    }
+  }
+
+  /* ---- the burst --------------------------------------------------------------------------------------------- */
+  var growing = [], drops = [], pops = [], runs = [];
+  var GROW = 0.22, SETTLE = 1.5;
+
+  function growth(age) {                              // a small pool, then an uneven expansion with a slight overshoot, then a slow creep
+    if (age < GROW) { var k = age / GROW, c1 = 1.5; return 0.16 + 0.84 * (1 + (c1 + 1) * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2)); }
+    var q = Math.min(1, (age - GROW) / (SETTLE - GROW));
+    return 1 + 0.06 * (1 - Math.pow(1 - q, 2));
   }
 
   function splash(m) {
-    var color = PALETTE[(Math.random() * PALETTE.length) | 0];
-    var sp = makeSplat(m.x, m.y, color);
-    growing.push(sp);
+    var pt = makePaint(m.x, m.y), A = pt.A;
+    renderPaint(pt);
+    growing.push(pt);
     pops.push({ m: { x: m.x, y: m.y, vx: 0, vy: 0, size: m.size, face: m.face, pitch: m.pitch, ph: m.ph, bobF: 0, bobA: 0, flap: m.flap }, age: 0 });
-    var n = (rand(16, 26)) | 0;
-    for (var i = 0; i < n; i++) {                      // droplets of very different sizes, flying out, more to one side
-      var a = Math.random() < 0.5 ? sp.spikes[(Math.random() * sp.spikes.length) | 0].a + rand(-0.25, 0.25) : rand(0, TAU);
-      var big = Math.random() < 0.18, v = big ? rand(90, 210) : rand(140, 420);
-      drops.push({ x: m.x, y: m.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: big ? rand(3, 5.5) : rand(1.1, 3), color: color, age: 0, life: rand(0.22, 0.5) * (big ? 0.8 : 1) });
+    var n = randInt(A.drops[0], A.drops[1]);
+    for (var i = 0; i < n; i++) {                      // droplets of very different sizes thrown out, more to one side
+      var a = Math.random() < 0.6 ? pt.phi + rand(-1.1, 1.1) : rand(0, TAU);
+      var big = Math.random() < 0.16, v = big ? rand(90, 200) : rand(130, 400);
+      drops.push({ x: m.x, y: m.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: big ? rand(2.6, 4.6) : rand(1, 2.6), col: pt.col, age: 0, life: rand(0.2, 0.46) * (big ? 0.85 : 1) });
     }
-    startRuns(sp);
+    startRuns(pt);
   }
 
-  /* ---- the paint runs ---------------------------------------------------------------------------------------- */
+  /* ---- the rivulets ------------------------------------------------------------------------------------------ */
   var MAX_RUNS = 30;
-  function startRuns(sp) {
-    var n = (rand(3, 7)) | 0;
-    if (runs.length > 18) n = Math.max(1, n - 3);
+
+  function newRun(o) {
+    var r = { kind: 0, x: 0, y: 0, x0: 0, drift: 0, w: 3, v0: 80, vy: 0, len: 0, maxLen: 60, age: 0, delay: 0, ph: rand(0, TAU), pauseAt: 1e9, paused: false, pauseT: 0,
+              splitAt: -1, split: false, nextDrip: 1e9, drips: 0, wc: 3, col: null, pts: [] };
+    for (var k in o) r[k] = o[k];
+    r.wc = r.w; r.x0 = r.x; r.pts = [{ x: r.x, y: r.y, w: r.w * 0.45 }];
+    return r;
+  }
+
+  function startRuns(pt) {
+    var A = pt.A, n = randInt(A.runs[0], A.runs[1]);
+    if (runs.length > 16) n = Math.max(1, n - 3);
     for (var i = 0; i < n && runs.length < MAX_RUNS; i++) {
-      var dx = rand(-0.8, 0.8) * sp.r, thick = Math.random() < 0.2;
-      var y0 = sp.y + Math.sqrt(Math.max(0, 1 - (dx / sp.r) * (dx / sp.r))) * sp.r * 0.55;
-      var maxLen = sp.r * (1.2 + Math.pow(Math.random(), 1.4) * 7.5) * (reduce ? 0.6 : 1);
-      runs.push({
-        kind: 0, x0: sp.x + dx, x: sp.x + dx, y: y0, w: (thick ? rand(5, 8) : rand(2.2, 4.6)) * (sp.r / 28),
-        v0: rand(55, 130), vy: 0, len: 0, maxLen: maxLen, age: 0, delay: rand(0.2, 0.8), ph: rand(0, TAU),
-        pauseAt: rand(0.15, 0.7) * maxLen, paused: false, pauseT: 0, nextDrip: rand(0.25, 0.8) * maxLen, drips: 0,
-        color: sp.color, wc: 0
-      });
+      var ang = rand(0.3, 2.85), rr = pt.r * pt.shape(ang) * 0.72, thick = Math.random() < 0.22;
+      var maxLen = pt.r * (1.2 + Math.pow(Math.random(), 1.4) * 7) * A.len * (reduce ? 0.6 : 1);
+      runs.push(newRun({
+        x: pt.x + Math.cos(ang) * rr, y: pt.y + Math.sin(ang) * rr * A.gy * 0.9, drift: rand(-0.10, 0.10),
+        w: (thick ? rand(4.5, 7.5) : rand(1.8, 4.2)) * A.w * (pt.r / 26), v0: rand(45, 120), maxLen: maxLen, delay: rand(0.15, 0.8),
+        pauseAt: rand(0.15, 0.7) * maxLen, splitAt: Math.random() < A.split ? rand(0.25, 0.6) * maxLen : -1, nextDrip: rand(0.25, 0.8) * maxLen, col: pt.col
+      }));
     }
   }
 
-  function bead(c, x, y, w, color) {                   // where a run stops, the paint has gathered
-    c.fillStyle = color;
-    c.beginPath(); c.ellipse(x, y + w * 0.15, w * 0.8, w * 1.0, 0, 0, TAU); c.fill();
-    c.fillStyle = "rgba(255,255,255,0.16)";
-    c.beginPath(); c.ellipse(x - w * 0.22, y - w * 0.05, w * 0.22, w * 0.34, 0, 0, TAU); c.fill();
+  function bead(c, x, y, w, col, a) {                  // paint that has gathered at the end of a run
+    c.save(); c.translate(x, y + w * 0.12);
+    var g = c.createRadialGradient(-w * 0.2, -w * 0.25, 0, 0, 0, w * 1.1);
+    g.addColorStop(0, rgba(col.main, 0.82 * a * col.k)); g.addColorStop(1, rgba(col.main, 0.66 * a * col.k));
+    c.fillStyle = g; c.beginPath(); c.ellipse(0, 0, w * 0.85, w * 1.05, 0, 0, TAU); c.fill();
+    c.strokeStyle = rgba(col.rim, 0.5 * a); c.lineWidth = Math.max(0.6, w * 0.14); c.stroke();
+    c.fillStyle = "rgba(255,255,255," + (0.30 * a) + ")"; c.beginPath(); c.ellipse(-w * 0.28, -w * 0.32, w * 0.2, w * 0.3, 0.2, 0, TAU); c.fill();
+    c.restore();
   }
 
-  function paintSegment(r, px, py) {
-    sctx.strokeStyle = r.color;
-    sctx.lineCap = "round";
-    sctx.lineWidth = r.wc;
-    sctx.beginPath(); sctx.moveTo(px, py); sctx.lineTo(r.x, r.y); sctx.stroke();
-    sctx.strokeStyle = "rgba(255,255,255,0.09)";      // a thin wet shine along the run
-    sctx.lineWidth = Math.max(0.6, r.wc * 0.22);
-    sctx.beginPath(); sctx.moveTo(px - r.wc * 0.2, py); sctx.lineTo(r.x - r.wc * 0.2, r.y); sctx.stroke();
+  function drawRun(c, r, a) {                          // the ribbon of paint left behind by a run
+    var pts = r.pts, n = pts.length, i;
+    if (n < 2) return;
+    var L = [], R = [];
+    for (i = 0; i < n; i++) { var p = pts[i], w = p.w * Math.min(1, 0.45 + i * 1.5 / 14); L.push([p.x - w / 2, p.y]); R.push([p.x + w / 2, p.y]); }
+    c.beginPath(); c.moveTo(L[0][0], L[0][1]);
+    for (i = 1; i < n; i++) c.lineTo(L[i][0], L[i][1]);
+    for (i = n - 1; i >= 0; i--) c.lineTo(R[i][0], R[i][1]);
+    c.closePath();
+    c.fillStyle = rgba(r.col.main, 0.66 * a * r.col.k); c.fill();
+    c.strokeStyle = rgba(r.col.rim, 0.38 * a); c.lineWidth = 0.8;
+    c.beginPath(); c.moveTo(L[0][0], L[0][1]); for (i = 1; i < n; i++) c.lineTo(L[i][0], L[i][1]); c.stroke();
+    c.beginPath(); c.moveTo(R[0][0], R[0][1]); for (i = 1; i < n; i++) c.lineTo(R[i][0], R[i][1]); c.stroke();
+    c.strokeStyle = "rgba(255,255,255," + (0.20 * a) + ")"; c.lineWidth = Math.max(0.6, r.wc * 0.2);       // a thin wet shine
+    c.beginPath(); c.moveTo(pts[0].x - pts[0].w * 0.15, pts[0].y);
+    for (i = 1; i < n; i++) c.lineTo(pts[i].x - pts[i].w * 0.17, pts[i].y);
+    c.stroke();
+  }
+
+  function pushPoint(r) {
+    var last = r.pts[r.pts.length - 1];
+    if (r.y - last.y >= 1.5) r.pts.push({ x: r.x, y: r.y, w: r.wc });
   }
 
   function updateRuns(dt) {
@@ -434,48 +546,50 @@
       var r = runs[i];
       r.age += dt;
       if (r.age < r.delay) continue;
-      var u = r.len / r.maxLen, px = r.x, py = r.y, step;
+      var u = r.len / r.maxLen, step;
       if (r.kind === 0) {
         var pulse = 0.55 + 0.45 * Math.pow(Math.sin(r.age * 1.7 + r.ph), 2);
-        var tail = u > 0.8 ? Math.max(0, 1 - (u - 0.8) / 0.2) : 1;                   // it slows down as it runs out
+        var tail = u > 0.8 ? Math.max(0, 1 - (u - 0.8) / 0.2) : 1;
         var v = r.v0 * pulse * tail * (0.5 + 0.5 * (1 - u));
-        if (r.pauseT > 0) { r.pauseT -= dt; v = 0; r.w += dt * 0.7; }                 // it stops, and the paint piles up
+        if (r.pauseT > 0) { r.pauseT -= dt; v = 0; r.w += dt * 0.6; }                  // it stops, and the paint piles up
         else if (!r.paused && r.len > r.pauseAt) { r.paused = true; r.pauseT = rand(0.4, 1.1); }
         step = v * dt;
         r.len += step; r.y += step;
-        r.x = r.x0 + Math.sin(r.len * 0.045 + r.ph) * r.w * 0.35;
+        r.x = r.x0 + r.drift * r.len + Math.sin(r.len * 0.045 + r.ph) * r.w * 0.35;
         r.wc = r.w * (0.72 + 0.42 * u);
-        if (r.drips < 2 && r.len > r.nextDrip && runs.length < MAX_RUNS) {            // a drop lets go and keeps falling
-          r.drips++; r.nextDrip = r.len + rand(0.25, 0.7) * r.maxLen;
-          runs.push({ kind: 1, x: r.x, y: r.y, w: r.wc * rand(0.55, 0.85), vy: rand(20, 50), len: 0, maxLen: rand(26, 90), age: 0, delay: 0, color: r.color, wc: 0 });
+        pushPoint(r);
+        if (r.splitAt > 0 && !r.split && r.len > r.splitAt && runs.length < MAX_RUNS) {    // the run divides into two smaller ones
+          r.split = true; r.w *= 0.78;
+          runs.push(newRun({ x: r.x, y: r.y, drift: r.drift + rand(-0.28, 0.28), w: r.w * rand(0.55, 0.8), v0: r.v0 * rand(0.7, 1.1), maxLen: (r.maxLen - r.len) * rand(0.5, 0.95), delay: 0, ph: rand(0, TAU), col: r.col, nextDrip: rand(0.3, 0.8) * r.maxLen }));
         }
-        paintSegment(r, px, py);
-        if ((v < 1.2 && r.pauseT <= 0 && u > 0.5) || r.len >= r.maxLen) { bead(sctx, r.x, r.y, r.wc, r.color); runs.splice(i, 1); }
+        if (r.drips < 2 && r.len > r.nextDrip && runs.length < MAX_RUNS) {             // a drop lets go and keeps falling
+          r.drips++; r.nextDrip = r.len + rand(0.25, 0.7) * r.maxLen;
+          runs.push(newRun({ kind: 1, x: r.x, y: r.y, w: r.wc * rand(0.5, 0.8), vy: rand(20, 50), maxLen: rand(26, 90), col: r.col }));
+        }
+        if ((v < 1.2 && r.pauseT <= 0 && u > 0.5) || r.len >= r.maxLen) { drawRun(sctx, r, 1); bead(sctx, r.x, r.y, r.wc, r.col, 1); runs.splice(i, 1); }
       } else {
         r.vy += 300 * dt;
         step = r.vy * dt;
         r.len += step; r.y += step;
         r.wc = r.w * (1 - 0.35 * r.len / r.maxLen);
-        paintSegment(r, px, py);
-        if (r.len >= r.maxLen) { bead(sctx, r.x, r.y, r.wc * 0.9, r.color); runs.splice(i, 1); }
+        pushPoint(r);
+        if (r.len >= r.maxLen) { drawRun(sctx, r, 1); bead(sctx, r.x, r.y, r.wc * 0.9, r.col, 1); runs.splice(i, 1); }
       }
     }
-  }
-
-  /* ---- bursts ------------------------------------------------------------------------------------------------ */
-  var GROW = 0.2, SETTLE = 1.4;
-  function growth(age) {                              // a quick expansion with a small overshoot, then a slow creep
-    if (age < GROW) { var k = age / GROW, c1 = 1.9; return 1 + (c1 + 1) * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); }
-    var q = Math.min(1, (age - GROW) / (SETTLE - GROW));
-    return 1 + 0.07 * (1 - Math.pow(1 - q, 2));
   }
 
   function updateFx(dt) {
     var i;
     for (i = growing.length - 1; i >= 0; i--) {
-      var sp = growing[i];
-      sp.age += dt;
-      if (sp.age >= SETTLE) { drawSplat(sctx, sp, growth(SETTLE)); growing.splice(i, 1); }   // done: it becomes part of the permanent layer
+      var pt = growing[i];
+      pt.age += dt;
+      if (pt.age >= SETTLE) {                          // it has dried: it becomes part of the permanent layer
+        var g = growth(SETTLE), sz = pt.size * g;
+        sctx.globalAlpha = 0.95;
+        sctx.drawImage(pt.img, pt.x - sz / 2, pt.y - sz / 2 * 1.0, sz, sz * (1 + 0.03));
+        sctx.globalAlpha = 1;
+        growing.splice(i, 1);
+      }
     }
     for (i = drops.length - 1; i >= 0; i--) {
       var d = drops[i];
@@ -483,11 +597,10 @@
       var drag = Math.exp(-dt * 5.2);
       d.vx *= drag; d.vy = d.vy * drag + 60 * dt;       // a little weight
       d.x += d.vx * dt; d.y += d.vy * dt;
-      if (d.age >= d.life) {                           // lands as a small splash that stays; a big one may run a little
-        sctx.fillStyle = d.color; sctx.globalAlpha = 0.93;
-        sctx.beginPath(); sctx.ellipse(d.x, d.y, d.r * 0.85, d.r * 0.7, rand(0, Math.PI), 0, TAU); sctx.fill();
-        sctx.globalAlpha = 1;
-        if (d.r > 3.2 && runs.length < MAX_RUNS - 2) runs.push({ kind: 1, x: d.x, y: d.y, w: d.r * 0.7, vy: rand(10, 25), len: 0, maxLen: rand(10, 34), age: 0, delay: rand(0.1, 0.5), color: d.color, wc: 0 });
+      if (d.age >= d.life) {                           // lands as a small uneven droplet that stays; a big one may run a little
+        var ang = Math.atan2(d.vy, d.vx);
+        microPuddle(sctx, d.x, d.y, d.r * 1.15, d.r * 0.8, ang, d.col, rand(0.8, 1));
+        if (d.r > 3 && runs.length < MAX_RUNS - 2) runs.push(newRun({ kind: 1, x: d.x, y: d.y, w: d.r * 0.7, vy: rand(10, 25), maxLen: rand(10, 34), delay: rand(0.1, 0.5), col: d.col }));
         drops.splice(i, 1);
       }
     }
@@ -496,12 +609,22 @@
   }
 
   function drawFx() {
-    growing.forEach(function (sp) { drawSplat(fctx, sp, growth(sp.age)); });
+    growing.forEach(function (pt) {
+      var g = growth(pt.age), sz = pt.size * g, creep = pt.age > GROW ? Math.min(1, (pt.age - GROW) / (SETTLE - GROW)) : 0;
+      fctx.globalAlpha = Math.min(1, 0.55 + pt.age / GROW * 0.45) * (1 - 0.05 * creep);          // wet at first, a little more matte as it dries
+      fctx.drawImage(pt.img, pt.x - sz / 2, pt.y - sz / 2, sz, sz * (1 + 0.03 * creep));
+      fctx.globalAlpha = 1;
+    });
+    runs.forEach(function (r) {
+      if (r.age < r.delay) return;
+      drawRun(fctx, r, 1);
+      bead(fctx, r.x, r.y, r.wc * (r.kind ? 0.9 : 1), r.col, 1);
+    });
     mosquitos.forEach(function (m) { drawMosquito(fctx, m, 1, 1); });
     pops.forEach(function (p) { var k = p.age / 0.1; drawMosquito(fctx, p.m, 1 - k, 1 + k * 0.35); });
     drops.forEach(function (d) {                       // flying drops are stretched along their motion
       var sp = Math.hypot(d.vx, d.vy), ang = Math.atan2(d.vy, d.vx), st = 1 + Math.min(1.6, sp / 380);
-      fctx.fillStyle = d.color;
+      fctx.fillStyle = rgba(d.col.main, 0.82);
       fctx.beginPath(); fctx.ellipse(d.x, d.y, d.r * st, d.r * (1 - 0.3 * d.age / d.life), ang, 0, TAU); fctx.fill();
     });
   }
