@@ -67,3 +67,39 @@ html, body {
 @media (max-width: 700px) {
   .mq-clock time { font-size: 17vw; }
 }
+
+/* the message for the golden mosquito: it appears, holds a moment, and goes */
+.mq-congrats {
+  position: fixed;
+  left: 0; right: 0;
+  top: 24%;
+  z-index: 3;
+  margin: 0;
+  padding-left: 0.32em;
+  text-align: center;
+  pointer-events: none;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 300;
+  font-size: clamp(18px, 5vw, 60px);
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: #b88a1c;
+  background: linear-gradient(100deg, #7a5410 0%, #d2a22c 28%, #9a7014 50%, #e2b948 68%, #7a5410 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  opacity: 0;
+}
+.mq-congrats.is-on { animation: mq-congrats 3.8s cubic-bezier(0.2, 0.7, 0.2, 1) forwards; }
+@keyframes mq-congrats {
+  0%   { opacity: 0; letter-spacing: 0.9em; filter: blur(7px); transform: translateY(10px); background-position: 100% 0; }
+  16%  { opacity: 1; letter-spacing: 0.32em; filter: blur(0); transform: none; }
+  78%  { opacity: 1; letter-spacing: 0.32em; filter: blur(0); transform: none; background-position: 0 0; }
+  100% { opacity: 0; letter-spacing: 0.40em; filter: blur(3px); transform: translateY(-8px); background-position: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mq-congrats.is-on { animation-name: mq-congrats-still; }
+  @keyframes mq-congrats-still { 0% { opacity: 0; } 12% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; } }
+}

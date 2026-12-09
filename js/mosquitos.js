@@ -66,6 +66,7 @@
 
   /* ---------------------------------------------------------------- mosquitos */
   var mosquitos = [], clock = 0, nextSpawn = 0.2, ptr = { x: -999, y: -999, on: false };
+  var gold = null, nextGold = rand(14, 30);          // at most one golden mosquito, and it does not come often
   var SPEED = reduce ? 0.6 : 1;
 
   function spawn() {
@@ -83,6 +84,81 @@
       face: Math.cos(h) >= 0 ? 1 : -1, pitch: 0, kick: 0, reactAt: 0,
       age: 0, life: rand(30, 52), entered: false, leaving: false
     });
+  }
+
+  /* ---- the golden mosquito: faster, restless, it notices the cursor from further away and bolts, it leaves
+     the screen and comes back somewhere else. It is hard but fair: it needs a moment to react (a quick flick
+     can catch it), it does not always notice, it pauses to recover after every bolt, and it cannot keep it up. */
+  function spawnGold() {
+    var side = (Math.random() * 4) | 0, mg = 80, x, y, h;
+    if (side === 0) { x = -mg; y = rand(0.15, 0.85) * H; h = rand(-0.5, 0.5); }
+    else if (side === 1) { x = W + mg; y = rand(0.15, 0.85) * H; h = Math.PI + rand(-0.5, 0.5); }
+    else if (side === 2) { x = rand(0.15, 0.85) * W; y = -mg; h = Math.PI / 2 + rand(-0.5, 0.5); }
+    else { x = rand(0.15, 0.85) * W; y = H + mg; h = -Math.PI / 2 + rand(-0.5, 0.5); }
+    var base = rand(165, 205) * SPEED;
+    gold = {
+      gold: true, x: x, y: y, vx: Math.cos(h) * base, vy: Math.sin(h) * base, base: base, size: rand(84, 94),
+      state: 0, until: clock + 0.6, th: h, thRate: 0, dartMul: 1, bobF: rand(4, 6.5), bobA: rand(1.2, 2.6), ph: rand(0, TAU),
+      flapF: rand(30, 36), flap: rand(0, TAU), face: Math.cos(h) >= 0 ? 1 : -1, pitch: 0, kick: 0,
+      age: 0, entered: false, leaving: false, visibleUntil: clock + rand(9, 17), threat: 0, reactAt: 0, reactDelay: rand(0.10, 0.22),
+      fleeing: false, flees: 0, nextAfter: 0
+    };
+    mosquitos.push(gold);
+  }
+
+  function updateGold(m, dt) {
+    m.age += dt;
+    var cx = W / 2, cy = H / 2, dx = 0, dy = 0, tau = 0.2;
+    if (!m.entered && m.x > 50 && m.x < W - 50 && m.y > 50 && m.y < H - 50) m.entered = true;
+    if (!m.entered && m.age > 6) m.entered = true;
+    if (m.entered && !m.leaving && clock > m.visibleUntil) { m.leaving = true; m.nextAfter = clock + rand(8, 24); }
+
+    var ddx = m.x - ptr.x, ddy = m.y - ptr.y, near = ptr.on && ddx * ddx + ddy * ddy < 240 * 240;
+    if (m.leaving) {                                  // slip away, away from the cursor if it is about
+      var a = ptr.on ? Math.atan2(ddy, ddx) : Math.atan2(m.y - cy, m.x - cx);
+      if (!ptr.on || !near) a = Math.atan2(m.y - cy, m.x - cx);
+      dx = Math.cos(a) * m.base * 1.7; dy = Math.sin(a) * m.base * 1.7; tau = 0.3;
+    } else if (!m.entered) {
+      dx = Math.cos(m.th) * m.base; dy = Math.sin(m.th) * m.base; tau = 0.3;
+    } else {
+      // it feels the cursor coming: after a short reaction time, usually, it bolts the other way
+      if (near) {
+        if (!m.threat) { m.threat = clock; m.reactDelay = rand(0.10, 0.24); m.notices = Math.random() < 0.85; }       // it does not always notice
+        if (m.notices && clock - m.threat >= m.reactDelay && clock > m.reactAt) {
+          m.state = 1; m.fleeing = true; m.until = clock + rand(0.28, 0.42); m.dartMul = rand(3.0, 3.8);
+          m.th = Math.atan2(ddy, ddx) + rand(-0.6, 0.6);
+          m.kick = (Math.cos(m.th) >= 0 ? 1 : -1) * 0.3 * (Math.sin(m.th) >= 0 ? 1 : -1);
+          m.reactAt = clock + rand(0.6, 1.0);               // a window to catch it, after every bolt
+          m.threat = 0; m.flees++;
+          if (m.flees >= 3 && Math.random() < 0.5) { m.leaving = true; m.nextAfter = clock + rand(4, 12); }   // enough: it hides, and comes back elsewhere
+        }
+      } else if (ptr.on && ddx * ddx + ddy * ddy > 280 * 280) m.threat = 0;
+
+      if (clock >= m.until) {
+        var r = Math.random();
+        if (m.fleeing) { m.fleeing = false; m.state = 2; m.until = clock + rand(0.22, 0.48); }       // it catches its breath
+        else if (r < 0.16) { m.state = 2; m.until = clock + rand(0.18, 0.4); }
+        else if (r < 0.52) {                          // a sudden change of direction
+          m.state = 1; m.until = clock + rand(0.14, 0.3); m.dartMul = rand(2.0, 2.8); m.th = Math.atan2(m.vy, m.vx) + rand(-2.3, 2.3);
+          m.kick = (Math.cos(m.th) >= 0 ? 1 : -1) * rand(0.1, 0.24) * (Math.sin(m.th) >= 0 ? 1 : -1);
+        } else { m.state = 0; m.until = clock + rand(0.25, 0.7); m.th = Math.atan2(m.vy, m.vx) + rand(-1.7, 1.7); m.thRate = rand(-2.2, 2.2); }
+      }
+      if (m.state === 0) { m.th += m.thRate * dt; var sp = m.base * (0.85 + 0.3 * Math.sin(clock * 3.1 + m.ph)); dx = Math.cos(m.th) * sp; dy = Math.sin(m.th) * sp; tau = 0.22; }
+      else if (m.state === 1) { dx = Math.cos(m.th) * m.base * m.dartMul; dy = Math.sin(m.th) * m.base * m.dartMul; tau = 0.08; }
+      else { dx = Math.cos(clock * 1.1 + m.ph) * 14; dy = Math.sin(clock * 1.5 + m.ph) * 11; tau = 0.18; }
+      var pad = 70, out = Math.max(pad - m.x, m.x - (W - pad), pad - m.y, m.y - (H - pad), 0);
+      if (out > 0) {
+        var bb = Math.atan2(cy - m.y, cx - m.x), kk = Math.min(1, out / 80);
+        dx += Math.cos(bb) * m.base * 1.8 * kk; dy += Math.sin(bb) * m.base * 1.8 * kk;
+        if (m.state === 1) m.th = bb + rand(-0.5, 0.5);
+      }
+    }
+    var f = 1 - Math.exp(-dt / tau);
+    m.vx += (dx - m.vx) * f; m.vy += (dy - m.vy) * f;
+    var spd = Math.sqrt(m.vx * m.vx + m.vy * m.vy), cap = 560;      // fast, but never faster than this
+    if (spd > cap) { m.vx *= cap / spd; m.vy *= cap / spd; }
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    updatePose(m, dt);
   }
 
   function nextState(m) {
@@ -139,6 +215,10 @@
     m.vx += (dx - m.vx) * f; m.vy += (dy - m.vy) * f;
     m.x += m.vx * dt; m.y += m.vy * dt;
 
+    updatePose(m, dt);
+  }
+
+  function updatePose(m, dt) {
     // body: turns around by squeezing, pitches with the climb, kicks into a dart
     var tf = m.vx > 16 ? 1 : m.vx < -16 ? -1 : m.face >= 0 ? 1 : -1;
     m.face += (tf - m.face) * (1 - Math.exp(-dt / 0.09));
@@ -152,9 +232,13 @@
   /* Black and white only, in the spirit of the reference collage: a heavy ink outline, a boldly banded abdomen,
      a spiral eye, a halftone-dotted thorax, banded legs, wings drawn in fine ink over white. */
   var INK = "#121110", PAPER = "#f7f6f2";
+  var BW = { ink: INK, paper: PAPER, wf: "rgba(255, 255, 255, ", wl: "rgba(18, 17, 16, ", hl: "rgba(247, 246, 242, 0.7)", hatch: "rgba(18, 17, 16, 0.55)" };
+  var GOLD = { ink: "#5c430b", paper: "#f6e3a0", wf: "rgba(255, 238, 176, ", wl: "rgba(107, 78, 10, ", hl: "rgba(255, 249, 220, 0.85)", hatch: "rgba(107, 78, 10, 0.5)" };
+  var TH = BW;
+  function gradV(c, y0, y1, stops) { var g = c.createLinearGradient(0, y0, 0, y1); stops.forEach(function (q) { g.addColorStop(q[0], q[1]); }); return g; }
 
   function band(c, x0, y0, x1, y1, k0, k1, w) {       // a pale ring on a dark leg segment
-    c.strokeStyle = PAPER; c.lineWidth = w * 0.62;
+    c.strokeStyle = TH.paper; c.lineWidth = w * 0.62;
     c.beginPath(); c.moveTo(x0 + (x1 - x0) * k0, y0 + (y1 - y0) * k0); c.lineTo(x0 + (x1 - x0) * k1, y0 + (y1 - y0) * k1); c.stroke();
   }
 
@@ -164,14 +248,14 @@
     var x2 = x1 + Math.cos(a2 + wob) * L2, y2 = y1 + Math.sin(a2 + wob) * L2;
     var x3 = x2 + Math.cos(a3 + wob * 1.6) * L3, y3 = y2 + Math.sin(a3 + wob * 1.6) * L3;
     c.globalAlpha *= alpha;
-    c.strokeStyle = INK;
+    c.strokeStyle = TH.ink;
     c.lineWidth = w * 1.3; c.beginPath(); c.moveTo(hx, hy); c.lineTo(x1, y1); c.stroke();
     c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
     c.lineWidth = w * 0.72; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x3, y3); c.stroke();
     band(c, hx, hy, x1, y1, 0.52, 0.60, w * 1.3);
     band(c, x1, y1, x2, y2, 0.30, 0.38, w); band(c, x1, y1, x2, y2, 0.66, 0.74, w);
     band(c, x2, y2, x3, y3, 0.40, 0.50, w * 0.72); band(c, x2, y2, x3, y3, 0.78, 0.86, w * 0.72);
-    c.beginPath(); c.arc(x2, y2, w * 0.7, 0, TAU); c.fillStyle = INK; c.fill();                       // the knee
+    c.beginPath(); c.arc(x2, y2, w * 0.7, 0, TAU); c.fillStyle = TH.ink; c.fill();                       // the knee
     c.globalAlpha /= alpha;
   }
 
@@ -184,17 +268,17 @@
     c.moveTo(0, 0);
     c.bezierCurveTo(0.10 * S, -0.075 * S, 0.46 * S, -0.075 * S, 0.66 * S, -0.004 * S);
     c.bezierCurveTo(0.46 * S, 0.052 * S, 0.10 * S, 0.050 * S, 0, 0);
-    c.fillStyle = "rgba(255, 255, 255, " + (0.55 * alpha) + ")";
+    c.fillStyle = TH.wf + (0.55 * alpha) + ")";
     c.fill();
-    c.strokeStyle = "rgba(18, 17, 16, " + (0.85 * alpha) + ")";
+    c.strokeStyle = TH.wl + (0.85 * alpha) + ")";
     c.lineWidth = Math.max(0.8, S * 0.011);
     c.stroke();
     if (detail) {                                      // veins and a fine scribble of ink, like the marker hatching of the reference
-      c.strokeStyle = "rgba(18, 17, 16, " + (0.7 * alpha) + ")";
+      c.strokeStyle = TH.wl + (0.7 * alpha) + ")";
       c.lineWidth = Math.max(0.6, S * 0.006);
       c.beginPath(); c.moveTo(0.02 * S, 0); c.lineTo(0.60 * S, -0.004 * S); c.stroke();
       c.beginPath(); c.moveTo(0.08 * S, -0.012 * S); c.lineTo(0.50 * S, -0.045 * S); c.moveTo(0.10 * S, 0.008 * S); c.lineTo(0.50 * S, 0.034 * S); c.stroke();
-      c.strokeStyle = "rgba(18, 17, 16, " + (0.42 * alpha) + ")";
+      c.strokeStyle = TH.wl + (0.42 * alpha) + ")";
       c.lineWidth = Math.max(0.5, S * 0.0045);
       c.beginPath();
       c.moveTo(0.12 * S, -0.03 * S);
@@ -212,6 +296,7 @@
               [0.07, -0.005, 0.009], [-0.03, 0.04, 0.010], [0.04, 0.035, 0.008], [0.10, 0.02, 0.007]];
 
   function drawMosquito(c, m, alpha, grow) {
+    var G = !!m.gold; TH = G ? GOLD : BW;
     var S = m.size * (grow || 1), t = clock, ph = m.ph;
     var bob = Math.sin(t * m.bobF + ph) * m.bobA, jx = Math.sin(t * 31 + ph) * 0.5;
     c.save();
@@ -220,6 +305,11 @@
     c.scale(m.face, 1);
     c.rotate(m.pitch);
     c.lineCap = "round"; c.lineJoin = "round";
+    if (G) {                                           // a faint warm halo, so it can be found
+      var hg = c.createRadialGradient(-0.05 * S, 0, 0, -0.05 * S, 0, 0.95 * S);
+      hg.addColorStop(0, "rgba(246, 205, 90, 0.20)"); hg.addColorStop(1, "rgba(246, 205, 90, 0)");
+      c.fillStyle = hg; c.beginPath(); c.arc(-0.05 * S, 0, 0.95 * S, 0, TAU); c.fill();
+    }
 
     var wob0 = Math.sin(t * 2.6 + ph) * 0.12, wob1 = Math.sin(t * 2.9 + ph + 1.7) * 0.12, wob2 = Math.sin(t * 2.3 + ph + 3.1) * 0.14;
     var base = Math.PI + 0.38, amp = 0.62, fl = Math.sin(m.flap);
@@ -242,22 +332,22 @@
     for (i = 1; i <= N; i++) c.lineTo(top[i][0], top[i][1]);
     for (i = N; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
     c.closePath();
-    c.fillStyle = PAPER; c.fill();
-    c.fillStyle = INK;
+    c.fillStyle = G ? gradV(c, -0.07 * S, 0.09 * S, [[0, "#fbeeb8"], [0.5, "#e8c765"], [1, "#b4841a"]]) : PAPER; c.fill();
+    c.fillStyle = G ? gradV(c, -0.07 * S, 0.09 * S, [[0, "#d9ae3c"], [0.5, "#a87c14"], [1, "#6c4c08"]]) : INK;
     [[0, 2], [4, 6], [8, 10], [12, 14]].forEach(function (r) {
       c.beginPath(); c.moveTo(top[r[0]][0], top[r[0]][1]);
       for (var j = r[0] + 1; j <= r[1]; j++) c.lineTo(top[j][0], top[j][1]);
       for (var q = r[1]; q >= r[0]; q--) c.lineTo(bot[q][0], bot[q][1]);
       c.closePath(); c.fill();
     });
-    c.strokeStyle = "rgba(18, 17, 16, 0.55)"; c.lineWidth = 0.005 * S;                              // fine hatching in the pale bands
+    c.strokeStyle = TH.hatch; c.lineWidth = 0.005 * S;                              // fine hatching in the pale bands
     [3, 7, 11].forEach(function (k) {
       for (var h = -1; h <= 1; h++) {
         var hx = top[k][0] + h * 0.012 * S, hy = top[k][1] + 0.012 * S, hy2 = bot[k][1] - 0.012 * S;
         c.beginPath(); c.moveTo(hx + 0.01 * S, hy); c.lineTo(hx - 0.01 * S, hy2); c.stroke();
       }
     });
-    c.strokeStyle = INK; c.lineWidth = 0.014 * S;
+    c.strokeStyle = TH.ink; c.lineWidth = 0.014 * S;
     c.beginPath(); c.moveTo(top[0][0], top[0][1]);
     for (i = 1; i <= N; i++) c.lineTo(top[i][0], top[i][1]);
     for (i = N; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
@@ -267,26 +357,26 @@
     // the little balancing organ behind the thorax
     c.lineWidth = 0.009 * S;
     c.beginPath(); c.moveTo(-0.07 * S, 0.01 * S); c.lineTo(-0.115 * S, 0.055 * S); c.stroke();
-    c.fillStyle = INK; c.beginPath(); c.arc(-0.118 * S, 0.058 * S, 0.014 * S, 0, TAU); c.fill();
+    c.fillStyle = TH.ink; c.beginPath(); c.arc(-0.118 * S, 0.058 * S, 0.014 * S, 0, TAU); c.fill();
 
     // the thorax: humped, black, with a halftone of white dots and a pale highlight
-    c.fillStyle = INK;
+    c.fillStyle = G ? gradV(c, -0.12 * S, 0.09 * S, [[0, "#fbe9a0"], [0.35, "#d4a024"], [1, "#6e4e08"]]) : INK;
     c.beginPath(); c.ellipse(0.03 * S, -0.018 * S, 0.125 * S, 0.105 * S, -0.1, 0, TAU); c.fill();
-    c.fillStyle = PAPER;
+    c.fillStyle = G ? "#fff3c0" : PAPER;
     DOTS.forEach(function (d) { c.beginPath(); c.arc((0.03 + d[0]) * S, (-0.018 + d[1]) * S, d[2] * S, 0, TAU); c.fill(); });
-    c.strokeStyle = "rgba(247, 246, 242, 0.7)"; c.lineWidth = 0.009 * S;
+    c.strokeStyle = TH.hl; c.lineWidth = 0.009 * S;
     c.beginPath(); c.arc(0.025 * S, -0.02 * S, 0.092 * S, Math.PI * 1.12, Math.PI * 1.55); c.stroke();
 
     // the head: black, with a spiral eye
-    c.fillStyle = INK;
+    c.fillStyle = G ? "#5a410a" : INK;
     c.beginPath(); c.arc(0.185 * S, 0.004 * S, 0.056 * S, 0, TAU); c.fill();
-    c.strokeStyle = PAPER; c.lineWidth = 0.006 * S;
+    c.strokeStyle = TH.paper; c.lineWidth = 0.006 * S;
     c.beginPath();
     for (i = 0; i <= 22; i++) { var sa = i * 0.55, sr = (0.004 + i * 0.0011) * S; var sx = 0.195 * S + Math.cos(sa) * sr, sy = -0.004 * S + Math.sin(sa) * sr; if (i) c.lineTo(sx, sy); else c.moveTo(sx, sy); }
     c.stroke();
 
     // the proboscis: long, straight, thinning, pointing a little down; palps with ticks; two feathery antennae
-    c.strokeStyle = INK;
+    c.strokeStyle = TH.ink;
     c.lineWidth = 0.021 * S; c.beginPath(); c.moveTo(0.225 * S, 0.014 * S); c.lineTo(0.40 * S, 0.046 * S); c.stroke();
     c.lineWidth = 0.012 * S; c.beginPath(); c.moveTo(0.40 * S, 0.046 * S); c.lineTo(0.63 * S, 0.089 * S); c.stroke();
     c.lineWidth = 0.009 * S;
@@ -311,6 +401,14 @@
     var a0 = base + amp * fl;
     wing(c, S, base - amp, 0.16, 1, false); wing(c, S, base, 0.16, 1, false); wing(c, S, base + amp, 0.16, 1, false);
     wing(c, S, a0, 1, 1, true);
+    if (G) {
+      [[0.02, -0.05, 0], [-0.30, 0.02, 1.9], [0.19, -0.02, 3.4]].forEach(function (g) {
+        var tw = Math.pow(Math.max(0, Math.sin(t * 3.1 + ph + g[2])), 6), L = (0.03 + 0.05 * tw) * S;
+        if (tw < 0.04) return;
+        c.strokeStyle = "rgba(255, 250, 225, " + (0.9 * tw) + ")"; c.lineWidth = 0.008 * S;
+        c.beginPath(); c.moveTo(g[0] * S - L, g[1] * S); c.lineTo(g[0] * S + L, g[1] * S); c.moveTo(g[0] * S, g[1] * S - L); c.lineTo(g[0] * S, g[1] * S + L); c.stroke();
+      });
+    }
     c.restore();
   }
 
@@ -327,6 +425,7 @@
   // turquoise, petrol blue, cobalt, ultramarine, lavender, violet, magenta, dusty rose, chocolate, ink black
 
   var ARCH = {                                         // each impact has a temperament
+    gold:        { r: 1.65, a: 1.00, runs: [6, 9], len: 1.4, w: 1.15, split: 0.65, drops: [22, 32], sats: [20, 30], gy: 1.18, pools: 4, frags: 0, dark: 0 },
     dense:       { r: 0.85, a: 1.00, runs: [2, 4], len: 0.6, w: 1.3,  split: 0.10, drops: [8, 12],  sats: [6, 10],  gy: 1.05, pools: 3, frags: 0, dark: 0 },
     runny:       { r: 0.95, a: 0.95, runs: [5, 8], len: 1.35, w: 0.8, split: 0.65, drops: [10, 16], sats: [8, 14],  gy: 1.20, pools: 2, frags: 0, dark: 0 },
     scattered:   { r: 0.80, a: 0.90, runs: [1, 3], len: 0.7, w: 0.8,  split: 0.10, drops: [18, 28], sats: [18, 30], gy: 1.00, pools: 1, frags: 4, dark: 0 },
@@ -399,9 +498,13 @@
   }
 
   /* ---- one impact -------------------------------------------------------------------------------------------- */
-  function makePaint(x, y) {
-    var hex = PAINTS[(Math.random() * PAINTS.length) | 0], hsl = toHsl(hex), key = ARCH_KEYS[(Math.random() * ARCH_KEYS.length) | 0], A = ARCH[key];
+  function makePaint(x, y, isGold) {
+    var hex = isGold ? "#d9a521" : PAINTS[(Math.random() * PAINTS.length) | 0], hsl = toHsl(hex), key = isGold ? "gold" : ARCH_KEYS[(Math.random() * ARCH_KEYS.length) | 0], A = ARCH[key];
     var dk = A.dark;
+    if (isGold) return {
+      x: x, y: y, r: rand(24, 32) * A.r, A: A, hsl: hsl, shape: makeShape(rand(0.9, 1.3)), phi: rand(0, TAU), age: 0, img: null, size: 0, k: 1, gold: true,
+      col: { k: 1, metal: true, main: "212,160,34", deep: "146,100,12", pale: "252,232,150", rim: "112,76,6" }
+    };
     return {
       x: x, y: y, r: rand(22, 34) * A.r, A: A, hsl: hsl, shape: makeShape(rand(0.8, 1.3)), phi: rand(0, TAU), age: 0, img: null, size: 0,
       k: hsl[2] < 0.25 ? 1.3 : 1,                     // dark inks are denser
@@ -428,6 +531,15 @@
       var g = c.createRadialGradient(q.x - q.r * 0.1, q.y - q.r * 0.1, 0, q.x, q.y, q.r * 1.35);
       g.addColorStop(0, rgba(col.main, 0.80 * a)); g.addColorStop(0.62, rgba(col.main, 0.62 * a)); g.addColorStop(1, rgba(col.main, 0.44 * a));
       c.fillStyle = g; c.fill();
+      if (pt.gold) {                                   // gold leaf: a diagonal sheen across the liquid, and a fine glitter
+        c.save(); shapePath(c, q.x, q.y, q.r, q.f, gy, 1); c.clip();
+        var mg = c.createLinearGradient(q.x - q.r, q.y - q.r, q.x + q.r, q.y + q.r * gy);
+        mg.addColorStop(0, "rgba(255,246,196,0.60)"); mg.addColorStop(0.3, "rgba(255,255,255,0.02)"); mg.addColorStop(0.55, "rgba(112,76,6,0.34)");
+        mg.addColorStop(0.78, "rgba(255,238,168,0.42)"); mg.addColorStop(1, "rgba(112,76,6,0.34)");
+        c.fillStyle = mg; c.fillRect(q.x - q.r * 2, q.y - q.r * 2, q.r * 4, q.r * 4);
+        for (i = 0; i < 70; i++) { var ga = rand(0, TAU), gr = Math.sqrt(Math.random()) * 0.9 * q.f(ga) * q.r; c.fillStyle = "rgba(255,248,214," + rand(0.25, 0.75) + ")"; c.beginPath(); c.arc(q.x + Math.cos(ga) * gr, q.y + Math.sin(ga) * gr * gy, rand(0.3, 1.1), 0, TAU); c.fill(); }
+        c.restore();
+      }
       // where the paint gathered, and where it is thin
       for (i = 0; i < A.pools; i++) { var pa = rand(0, TAU), pd = rand(0, 0.5) * q.r; softBlob(c, q.x + Math.cos(pa) * pd, q.y + Math.sin(pa) * pd * gy, q.r * rand(0.35, 0.6), q.r * rand(0.28, 0.5), rand(0, Math.PI), col.deep, 0.5 * a); }
       for (i = 0; i < 2; i++) { var ta = rand(0, TAU), td = rand(0.2, 0.7) * q.r; softBlob(c, q.x + Math.cos(ta) * td, q.y + Math.sin(ta) * td * gy, q.r * rand(0.25, 0.45), q.r * rand(0.18, 0.32), rand(0, Math.PI), col.pale, 0.30); }
@@ -469,10 +581,11 @@
   }
 
   function splash(m) {
-    var pt = makePaint(m.x, m.y), A = pt.A;
+    var pt = makePaint(m.x, m.y, m.gold), A = pt.A;
+    if (m.gold) congratulate();
     renderPaint(pt);
     growing.push(pt);
-    pops.push({ m: { x: m.x, y: m.y, vx: 0, vy: 0, size: m.size, face: m.face, pitch: m.pitch, ph: m.ph, bobF: 0, bobA: 0, flap: m.flap }, age: 0 });
+    pops.push({ m: { gold: m.gold, x: m.x, y: m.y, vx: 0, vy: 0, size: m.size, face: m.face, pitch: m.pitch, ph: m.ph, bobF: 0, bobA: 0, flap: m.flap }, age: 0 });
     var n = randInt(A.drops[0], A.drops[1]);
     for (var i = 0; i < n; i++) {                      // droplets of very different sizes thrown out, more to one side
       var a = Math.random() < 0.6 ? pt.phi + rand(-1.1, 1.1) : rand(0, TAU);
@@ -513,7 +626,7 @@
     g.addColorStop(0, rgba(col.main, 0.82 * a * col.k)); g.addColorStop(1, rgba(col.main, 0.66 * a * col.k));
     c.fillStyle = g; c.beginPath(); c.ellipse(0, 0, w * 0.85, w * 1.05, 0, 0, TAU); c.fill();
     c.strokeStyle = rgba(col.rim, 0.5 * a); c.lineWidth = Math.max(0.6, w * 0.14); c.stroke();
-    c.fillStyle = "rgba(255,255,255," + (0.30 * a) + ")"; c.beginPath(); c.ellipse(-w * 0.28, -w * 0.32, w * 0.2, w * 0.3, 0.2, 0, TAU); c.fill();
+    c.fillStyle = "rgba(255,255,255," + ((col.metal ? 0.5 : 0.30) * a) + ")"; c.beginPath(); c.ellipse(-w * 0.28, -w * 0.32, w * 0.2, w * 0.3, 0.2, 0, TAU); c.fill();
     c.restore();
   }
 
@@ -530,7 +643,7 @@
     c.strokeStyle = rgba(r.col.rim, 0.38 * a); c.lineWidth = 0.8;
     c.beginPath(); c.moveTo(L[0][0], L[0][1]); for (i = 1; i < n; i++) c.lineTo(L[i][0], L[i][1]); c.stroke();
     c.beginPath(); c.moveTo(R[0][0], R[0][1]); for (i = 1; i < n; i++) c.lineTo(R[i][0], R[i][1]); c.stroke();
-    c.strokeStyle = "rgba(255,255,255," + (0.20 * a) + ")"; c.lineWidth = Math.max(0.6, r.wc * 0.2);       // a thin wet shine
+    c.strokeStyle = "rgba(255,255,255," + ((r.col.metal ? 0.42 : 0.20) * a) + ")"; c.lineWidth = Math.max(0.6, r.wc * (r.col.metal ? 0.28 : 0.2));       // a thin wet shine
     c.beginPath(); c.moveTo(pts[0].x - pts[0].w * 0.15, pts[0].y);
     for (i = 1; i < n; i++) c.lineTo(pts[i].x - pts[i].w * 0.17, pts[i].y);
     c.stroke();
@@ -629,11 +742,22 @@
     });
   }
 
+  /* ---- the reward: a short, quiet message ------------------------------------------------------------------- */
+  var cong = document.getElementById("mq-congrats");
+  function congratulate() {
+    if (!cong) return;
+    cong.textContent = "FELICIDADES, OTI";
+    cong.classList.remove("is-on");
+    void cong.offsetWidth;                             // restart the animation if it is already showing
+    cong.classList.add("is-on");
+  }
+  if (cong) cong.addEventListener("animationend", function (e) { if (e.animationName.indexOf("mq-congrats") === 0) { cong.classList.remove("is-on"); cong.textContent = ""; } });
+
   /* ---------------------------------------------------------------- input */
   function hit(px, py) {
     var best = -1, bd = 1e9;
     for (var i = 0; i < mosquitos.length; i++) {
-      var m = mosquitos[i], r = Math.max(34, m.size * 0.5);
+      var m = mosquitos[i], r = m.gold ? Math.max(42, m.size * 0.6) : Math.max(34, m.size * 0.5);
       var dx = px - (m.x - m.face * m.size * 0.1), dy = py - (m.y + 2), d = dx * dx + dy * dy;
       if (d < r * r && d < bd) { bd = d; best = i; }
     }
@@ -644,7 +768,9 @@
   fxCv.addEventListener("pointerdown", function (e) {
     var p = pos(e), i = hit(p[0], p[1]);
     if (i < 0) return;
-    splash(mosquitos.splice(i, 1)[0]);
+    var caught = mosquitos.splice(i, 1)[0];
+    if (caught.gold) { gold = null; nextGold = clock + rand(40, 80); }
+    splash(caught);
   });
 
   fxCv.addEventListener("pointerleave", function () { ptr.on = false; });
@@ -665,7 +791,8 @@
     clock += dt;
     tick();
 
-    if (clock >= nextSpawn && mosquitos.length < maxMosquitos) { spawn(); nextSpawn = clock + rand(1.2, 3.2); }
+    if (clock >= nextSpawn && mosquitos.length - (gold ? 1 : 0) < maxMosquitos) { spawn(); nextSpawn = clock + rand(1.2, 3.2); }
+    if (!gold && clock >= nextGold) spawnGold();
     for (var a = 0; a < mosquitos.length; a++) {        // they keep a little distance from each other
       for (var b = a + 1; b < mosquitos.length; b++) {
         var p = mosquitos[a], q = mosquitos[b], ex = q.x - p.x, ey = q.y - p.y, ed = Math.sqrt(ex * ex + ey * ey) || 1, min = 90;
@@ -674,8 +801,11 @@
     }
     for (var i = mosquitos.length - 1; i >= 0; i--) {
       var m = mosquitos[i];
-      updateMosquito(m, dt);
-      if (m.leaving && (m.x < -120 || m.x > W + 120 || m.y < -120 || m.y > H + 120)) mosquitos.splice(i, 1);
+      if (m.gold) updateGold(m, dt); else updateMosquito(m, dt);
+      if (m.leaving && (m.x < -120 || m.x > W + 120 || m.y < -120 || m.y > H + 120)) {
+        if (m.gold) { gold = null; nextGold = m.nextAfter || clock + rand(8, 24); }      // it has left: it will be back, somewhere else
+        mosquitos.splice(i, 1);
+      }
     }
     updateFx(dt);
 
