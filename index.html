@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#f5f4f1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/mosquitos.css?v=4">
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500&family=Inter:wght@300;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/mosquitos.css?v=5">
 </head>
 <body>
 <!--
@@ -22,9 +22,13 @@
   <!-- permanent paint stains (drawn once, never removed) -->
   <canvas class="mq-stains" id="mq-stains" aria-hidden="true"></canvas>
 
-  <!-- the countdown, in the middle -->
+  <!-- the countdown, in the middle: the digits roll, a hairline below shortens with the hour -->
   <div class="mq-clock" role="timer" aria-label="Countdown, one hour">
-    <time id="mq-time"><span id="mq-h">01</span><i>:</i><span id="mq-m">00</span><i>:</i><span id="mq-s">00</span></time>
+    <div class="mq-wrap">
+      <time id="mq-time" aria-hidden="true">01:00:00</time>
+      <div class="mq-bar" aria-hidden="true"><i id="mq-barfill"></i></div>
+      <span class="visually-hidden" id="mq-sr">01:00:00</span>
+    </div>
   </div>
 
   <!-- the mosquitos and the paint bursts: this layer takes the clicks -->
@@ -33,6 +37,6 @@
   <!-- shown only when the golden mosquito is caught -->
   <p class="mq-congrats" id="mq-congrats" aria-live="polite"></p>
 </main>
-<script src="js/mosquitos.js?v=15"></script>
+<script src="js/mosquitos.js?v=16"></script>
 </body>
 </html>

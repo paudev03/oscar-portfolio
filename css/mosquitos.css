@@ -45,27 +45,88 @@ html, body {
   user-select: none;
   -webkit-user-select: none;
 }
+.mq-wrap { display: inline-block; }
+
+/* the digits roll like an odometer: each one is a window onto a column that slides */
 .mq-clock time {
-  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-weight: 300;
-  font-size: clamp(44px, 13.5vw, 200px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "EB Garamond", "Iowan Old Style", Georgia, serif;
+  font-weight: 400;
+  font-size: clamp(56px, 15vw, 230px);
   line-height: 1;
-  letter-spacing: -0.045em;
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1;
+  letter-spacing: 0;
+  font-variant-numeric: lining-nums tabular-nums;
+  font-feature-settings: "lnum" 1, "tnum" 1;
   color: #141311;
-  white-space: nowrap;
 }
-.mq-clock i {
-  font-style: normal;
-  color: #b9b5ab;
-  padding: 0 0.04em;
+.mq-d {
+  display: block;
+  width: 0.56em;
+  height: 1.12em;
+  overflow: hidden;
+  text-align: center;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22%, #000 78%, transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22%, #000 78%, transparent 100%);
+}
+.mq-d > span {
+  display: block;
+  will-change: transform;
+  transition: transform 0.75s cubic-bezier(0.2, 0.85, 0.15, 1);
+}
+.mq-d > span.is-still { transition: none; }
+.mq-d b { display: block; height: 1.12em; line-height: 1.12em; font-weight: 400; }
+.mq-sep {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.2em;
+  width: 0.3em;
+  align-items: center;
+}
+.mq-sep i {
+  display: block;
+  width: 0.06em; height: 0.06em;
+  border-radius: 50%;
+  background: #141311;
+  opacity: 0.35;
+  animation: mq-breathe 2s ease-in-out infinite;
+}
+.mq-sep i + i { animation-delay: 1s; }
+@keyframes mq-breathe { 0%, 100% { opacity: 0.14; } 50% { opacity: 0.6; } }
+
+/* a hairline under the clock: the hour, running out */
+.mq-bar {
   position: relative;
-  top: -0.04em;
+  height: 1px;
+  margin-top: 0.12em;
+  font-size: clamp(56px, 15vw, 230px);
+  background: rgba(20, 19, 17, 0.12);
+}
+.mq-bar i {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: #141311;
+  transform-origin: 0 50%;
+  transform: scaleX(1);
+}
+.mq-bar i::after {                                    /* a small bead at the end of the line */
+  content: "";
+  position: absolute;
+  right: -2px; top: -2px;
+  width: 5px; height: 5px;
+  border-radius: 50%;
+  background: #141311;
 }
 
 @media (max-width: 700px) {
-  .mq-clock time { font-size: 17vw; }
+  .mq-clock time, .mq-bar { font-size: 19vw; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mq-d > span { transition: none; }
+  .mq-sep i { animation: none; opacity: 0.35; }
 }
 
 /* the message for the golden mosquito: it appears, holds a moment, and goes */

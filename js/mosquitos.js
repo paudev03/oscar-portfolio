@@ -27,7 +27,6 @@
   var fxCv = document.getElementById("mq-fx");
   var sctx = stainCv.getContext("2d");
   var fctx = fxCv.getContext("2d");
-  var hEl = document.getElementById("mq-h"), mEl = document.getElementById("mq-m"), sEl = document.getElementById("mq-s");
   var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   var TAU = Math.PI * 2;
@@ -53,16 +52,57 @@
   }
 
   /* ---------------------------------------------------------------- countdown */
+  /* The clock is built from digit columns that slide (an odometer). Each column holds two runs of 9..0, so
+     a digit that goes round (0 -> 9) keeps rolling the same way and is then put back without a transition.
+     Only transforms change, once a second. */
   var END = Date.now() + 3600 * 1000, lastRem = -1;
+  var clockEl = document.getElementById("mq-time"), barEl = document.getElementById("mq-barfill"), srEl = document.getElementById("mq-sr");
+  var slots = [];
   function two(n) { return n < 10 ? "0" + n : "" + n; }
+
+  function buildClock() {
+    clockEl.textContent = "";
+    for (var i = 0; i < 6; i++) {
+      if (i === 2 || i === 4) {
+        var sep = document.createElement("span"); sep.className = "mq-sep";
+        sep.appendChild(document.createElement("i")); sep.appendChild(document.createElement("i"));
+        clockEl.appendChild(sep);
+      }
+      var d = document.createElement("span"); d.className = "mq-d";
+      var col = document.createElement("span");
+      for (var k = 0; k < 20; k++) { var b = document.createElement("b"); b.textContent = String(9 - (k % 10)); col.appendChild(b); }
+      d.appendChild(col); clockEl.appendChild(d);
+      slots.push({ col: col, val: -1, idx: 0 });
+    }
+    slots.forEach(function (s) {
+      s.col.addEventListener("transitionend", function () {       // back to the first run, unseen
+        if (s.idx >= 10) { s.idx -= 10; s.col.classList.add("is-still"); s.col.style.transform = "translateY(" + (-s.idx * 1.12) + "em)"; void s.col.offsetWidth; s.col.classList.remove("is-still"); }
+      });
+    });
+  }
+
+  function setDigit(s, v, instant) {
+    if (v === s.val) return;
+    var wrapped = s.val >= 0 && v > s.val;                         // it counts down, so a bigger digit means it went round
+    s.idx = 9 - v + (wrapped ? 10 : 0);
+    if (instant) s.col.classList.add("is-still");
+    s.col.style.transform = "translateY(" + (-s.idx * 1.12) + "em)";
+    if (instant) { void s.col.offsetWidth; s.col.classList.remove("is-still"); }
+    s.val = v;
+  }
+
   function tick() {
     var rem = Math.max(0, Math.ceil((END - Date.now()) / 1000));
     if (rem === lastRem) return;
+    var first = lastRem < 0;
     lastRem = rem;
-    hEl.textContent = two(Math.floor(rem / 3600));
-    mEl.textContent = two(Math.floor(rem % 3600 / 60));
-    sEl.textContent = two(rem % 60);
+    var h = Math.floor(rem / 3600), m = Math.floor(rem % 3600 / 60), sec = rem % 60;
+    var digits = [Math.floor(h / 10), h % 10, Math.floor(m / 10), m % 10, Math.floor(sec / 10), sec % 10];
+    for (var i = 0; i < 6; i++) setDigit(slots[i], digits[i], first || reduce);
+    barEl.style.transform = "scaleX(" + (rem / 3600).toFixed(5) + ")";
+    srEl.textContent = two(h) + ":" + two(m) + ":" + two(sec);
   }
+  buildClock();
 
   /* ---------------------------------------------------------------- mosquitos */
   var mosquitos = [], clock = 0, nextSpawn = 0.2, ptr = { x: -999, y: -999, on: false };
