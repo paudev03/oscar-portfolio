@@ -1,0 +1,69 @@
+/* =========================================================
+   Home test: a countdown, mosquitos, paint.
+   Three layers: the stains (canvas), the clock (text), the mosquitos and bursts (canvas, takes the clicks).
+   ========================================================= */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #f5f4f1;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px; height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.mq-stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+}
+
+.mq-stains,
+.mq-fx {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.mq-stains { z-index: 0; pointer-events: none; }
+.mq-fx { z-index: 2; touch-action: none; }
+
+.mq-clock {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.mq-clock time {
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 300;
+  font-size: clamp(44px, 13.5vw, 200px);
+  line-height: 1;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  color: #141311;
+  white-space: nowrap;
+}
+.mq-clock i {
+  font-style: normal;
+  color: #b9b5ab;
+  padding: 0 0.04em;
+  position: relative;
+  top: -0.04em;
+}
+
+@media (max-width: 700px) {
+  .mq-clock time { font-size: 17vw; }
+}

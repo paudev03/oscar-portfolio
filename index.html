@@ -5,11 +5,31 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OTI — Óscar</title>
 <meta name="description" content="OTI — Óscar, graphic designer and art director.">
-<meta name="theme-color" content="#ffffff">
-<style>html,body{margin:0;height:100%;background:#fff}</style>
+<meta name="theme-color" content="#f5f4f1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/mosquitos.css?v=2">
 </head>
 <body>
-<!-- Home, left blank on purpose for now. The portrait cover is kept in ideas/portada-retrato.html. -->
-<main id="main"></main>
+<!--
+  Home, a test bed for now: a one-hour countdown, mosquitos flying about, and paint when you click one.
+  Everything is drawn by js/mosquitos.js. The portrait cover is kept in ideas/portada-retrato.html.
+-->
+<main class="mq-stage" id="main">
+  <h1 class="visually-hidden">Countdown</h1>
+
+  <!-- permanent paint stains (drawn once, never removed) -->
+  <canvas class="mq-stains" id="mq-stains" aria-hidden="true"></canvas>
+
+  <!-- the countdown, in the middle -->
+  <div class="mq-clock" role="timer" aria-label="Countdown, one hour">
+    <time id="mq-time"><span id="mq-h">01</span><i>:</i><span id="mq-m">00</span><i>:</i><span id="mq-s">00</span></time>
+  </div>
+
+  <!-- the mosquitos and the paint bursts: this layer takes the clicks -->
+  <canvas class="mq-fx" id="mq-fx" aria-hidden="true"></canvas>
+</main>
+<script src="js/mosquitos.js?v=3"></script>
 </body>
 </html>
