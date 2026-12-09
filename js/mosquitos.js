@@ -95,12 +95,12 @@
     else if (side === 1) { x = W + mg; y = rand(0.15, 0.85) * H; h = Math.PI + rand(-0.5, 0.5); }
     else if (side === 2) { x = rand(0.15, 0.85) * W; y = -mg; h = Math.PI / 2 + rand(-0.5, 0.5); }
     else { x = rand(0.15, 0.85) * W; y = H + mg; h = -Math.PI / 2 + rand(-0.5, 0.5); }
-    var base = rand(290, 350) * SPEED;
+    var base = rand(520, 620) * SPEED;
     gold = {
       gold: true, x: x, y: y, vx: Math.cos(h) * base, vy: Math.sin(h) * base, base: base, size: rand(84, 94),
       state: 0, until: clock + 0.6, th: h, thRate: 0, dartMul: 1, bobF: rand(4, 6.5), bobA: rand(1.2, 2.6), ph: rand(0, TAU),
       flapF: rand(30, 36), flap: rand(0, TAU), face: Math.cos(h) >= 0 ? 1 : -1, pitch: 0, kick: 0,
-      age: 0, entered: false, leaving: false, visibleUntil: clock + rand(9, 17), threat: 0, reactAt: 0, reactDelay: rand(0.04, 0.09),
+      age: 0, entered: false, leaving: false, visibleUntil: clock + rand(9, 17), threat: 0, reactAt: 0, reactDelay: 0.01,
       fleeing: false, flees: 0, nextAfter: 0
     };
     mosquitos.push(gold);
@@ -113,7 +113,7 @@
     if (!m.entered && m.age > 6) m.entered = true;
     if (m.entered && !m.leaving && clock > m.visibleUntil) { m.leaving = true; m.nextAfter = clock + rand(8, 24); }
 
-    var ddx = m.x - ptr.x, ddy = m.y - ptr.y, near = ptr.on && ddx * ddx + ddy * ddy < 340 * 340;
+    var ddx = m.x - ptr.x, ddy = m.y - ptr.y, near = ptr.on && ddx * ddx + ddy * ddy < 560 * 560;
     if (m.leaving) {                                  // slip away, away from the cursor if it is about
       var a = ptr.on ? Math.atan2(ddy, ddx) : Math.atan2(m.y - cy, m.x - cx);
       if (!ptr.on || !near) a = Math.atan2(m.y - cy, m.x - cx);
@@ -123,23 +123,23 @@
     } else {
       // it feels the cursor coming: after a short reaction time, usually, it bolts the other way
       if (near) {
-        if (!m.threat) { m.threat = clock; m.reactDelay = rand(0.03, 0.09); m.notices = Math.random() < 0.97; }       // it does not always notice
+        if (!m.threat) { m.threat = clock; m.reactDelay = rand(0, 0.02); m.notices = true; }       // it does not always notice
         if (m.notices && clock - m.threat >= m.reactDelay && clock > m.reactAt) {
-          m.state = 1; m.fleeing = true; m.until = clock + rand(0.3, 0.45); m.dartMul = rand(3.4, 4.2);
-          m.th = Math.atan2(ddy, ddx) + rand(-0.6, 0.6);
+          m.state = 1; m.fleeing = true; m.until = clock + rand(0.3, 0.5); m.dartMul = rand(2.6, 3.0);
+          m.th = Math.atan2(ddy, ddx) + rand(-0.35, 0.35);
           m.kick = (Math.cos(m.th) >= 0 ? 1 : -1) * 0.3 * (Math.sin(m.th) >= 0 ? 1 : -1);
-          m.reactAt = clock + rand(0.22, 0.45);               // a window to catch it, after every bolt
+          m.reactAt = clock + rand(0.05, 0.12);               // a window to catch it, after every bolt
           m.threat = 0; m.flees++;
           if (m.flees >= 4 && Math.random() < 0.45) { m.leaving = true; m.nextAfter = clock + rand(4, 12); }   // enough: it hides, and comes back elsewhere
         }
-      } else if (ptr.on && ddx * ddx + ddy * ddy > 380 * 380) m.threat = 0;
+      } else if (ptr.on && ddx * ddx + ddy * ddy > 600 * 600) m.threat = 0;
 
       if (clock >= m.until) {
         var r = Math.random();
-        if (m.fleeing) { m.fleeing = false; m.state = 2; m.until = clock + rand(0.06, 0.16); }       // it barely catches its breath
+        if (m.fleeing) { m.fleeing = false; m.state = 0; m.until = clock + rand(0.15, 0.4); m.th = Math.atan2(m.vy, m.vx) + rand(-0.8, 0.8); m.thRate = rand(-3, 3); }       // no pause at all
         else if (r < 0.16) { m.state = 2; m.until = clock + rand(0.18, 0.4); }
         else if (r < 0.52) {                          // a sudden change of direction
-          m.state = 1; m.until = clock + rand(0.14, 0.3); m.dartMul = rand(2.4, 3.2); m.th = Math.atan2(m.vy, m.vx) + rand(-2.5, 2.5);
+          m.state = 1; m.until = clock + rand(0.1, 0.22); m.dartMul = rand(2.2, 2.8); m.th = Math.atan2(m.vy, m.vx) + rand(-2.8, 2.8);
           m.kick = (Math.cos(m.th) >= 0 ? 1 : -1) * rand(0.1, 0.24) * (Math.sin(m.th) >= 0 ? 1 : -1);
         } else { m.state = 0; m.until = clock + rand(0.25, 0.7); m.th = Math.atan2(m.vy, m.vx) + rand(-1.7, 1.7); m.thRate = rand(-2.2, 2.2); }
       }
@@ -155,7 +155,7 @@
     }
     var f = 1 - Math.exp(-dt / tau);
     m.vx += (dx - m.vx) * f; m.vy += (dy - m.vy) * f;
-    var spd = Math.sqrt(m.vx * m.vx + m.vy * m.vy), cap = 950;      // fast, but never faster than this
+    var spd = Math.sqrt(m.vx * m.vx + m.vy * m.vy), cap = 1700;      // fast, but never faster than this
     if (spd > cap) { m.vx *= cap / spd; m.vy *= cap / spd; }
     m.x += m.vx * dt; m.y += m.vy * dt;
     updatePose(m, dt);
@@ -757,7 +757,7 @@
   function hit(px, py) {
     var best = -1, bd = 1e9;
     for (var i = 0; i < mosquitos.length; i++) {
-      var m = mosquitos[i], r = m.gold ? Math.max(30, m.size * 0.42) : Math.max(34, m.size * 0.5);
+      var m = mosquitos[i], r = m.gold ? Math.max(20, m.size * 0.3) : Math.max(34, m.size * 0.5);
       var dx = px - (m.x - m.face * m.size * 0.1), dy = py - (m.y + 2), d = dx * dx + dy * dy;
       if (d < r * r && d < bd) { bd = d; best = i; }
     }
