@@ -1,16 +1,22 @@
 /* ==========================================================================
-   Home test — a one-hour countdown, mosquitos, paint
+   Home test — a one-hour countdown, mosquitos, liquid paint
 
    One requestAnimationFrame loop does everything; there are no timers or intervals, and
-   nothing per mosquito. Mosquitos are plain objects drawn with 2D vectors on a canvas (no
-   elements to create or clean up). Paint stains are drawn once onto their own canvas and
-   stay for the session; they are kept as a short list so they can be redrawn on resize.
+   nothing per mosquito or per stain. Mosquitos are plain objects drawn with 2D vectors on a
+   canvas, so there are no elements to create or clean up.
 
-   - Mosquitos enter from any edge, fly with a smoothed turn rate (a wander, a small loop,
-     a zigzag) and a speed that breathes, stay on screen, and eventually fly off again.
-   - Clicking one removes it at once and bursts paint: a blob that grows, droplets that
-     fly out and land as dots, and a permanent stain of a random colour.
-   - Reduced motion: slower flight, softer wings.
+   MOSQUITOS are seen from the side and fly like insects, not like things walking on a
+   surface: a velocity that eases towards a wanted velocity (so they have a little mass),
+   and a small state machine per mosquito: cruise (an arc), dart (a quick burst in a new
+   direction), hover (hang in the air, bobbing). The body pitches with the climb and kicks
+   at a dart, turns around by squeezing the drawing, and the wings beat all the time.
+
+   PAINT. A click removes the mosquito and bursts paint: a blob that grows with a small
+   overshoot and creeps a little, uneven splashes with beads at their tips, droplets that fly
+   out and land. Then the paint runs: a few rivulets slide down by gravity, each with its own
+   length, width and speed, surging, pausing (the paint gathers there) and sometimes letting
+   go of a drop that keeps falling. Rivulets paint straight onto the permanent canvas as they
+   move, so when one stops it is already a still mark: nothing keeps running afterwards.
    ========================================================================== */
 (function () {
   "use strict";
@@ -29,16 +35,22 @@
 
   function rand(a, b) { return a + Math.random() * (b - a); }
   function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
-  function angDiff(a, b) { var d = (b - a) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; }
 
   /* ---------------------------------------------------------------- size */
   var W = 0, H = 0, dpr = 1, maxMosquitos = 6;
   function resize() {
+    var keep = null;
+    if (stainCv.width > 0) {                           // the paint stays where it is when the window changes
+      keep = document.createElement("canvas");
+      keep.width = stainCv.width; keep.height = stainCv.height;
+      keep.getContext("2d").drawImage(stainCv, 0, 0);
+    }
     W = window.innerWidth; H = window.innerHeight;
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     [stainCv, fxCv].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); });
-    maxMosquitos = clamp(Math.round(W * H / 130000), 4, 12);
-    redrawStains();
+    if (keep) { sctx.setTransform(1, 0, 0, 1, 0, 0); sctx.drawImage(keep, 0, 0); }
+    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    maxMosquitos = clamp(Math.round(W * H / 150000), 4, 10);
   }
 
   /* ---------------------------------------------------------------- countdown */
@@ -55,135 +67,222 @@
 
   /* ---------------------------------------------------------------- mosquitos */
   var mosquitos = [], clock = 0, nextSpawn = 0.2;
-  var SPEED = reduce ? 0.55 : 1;
+  var SPEED = reduce ? 0.6 : 1;
 
   function spawn() {
-    var side = (Math.random() * 4) | 0, m = 50, x, y, h;
-    if (side === 0) { x = -m; y = rand(0.12, 0.88) * H; h = rand(-0.6, 0.6); }
-    else if (side === 1) { x = W + m; y = rand(0.12, 0.88) * H; h = Math.PI + rand(-0.6, 0.6); }
-    else if (side === 2) { x = rand(0.12, 0.88) * W; y = -m; h = Math.PI / 2 + rand(-0.6, 0.6); }
-    else { x = rand(0.12, 0.88) * W; y = H + m; h = -Math.PI / 2 + rand(-0.6, 0.6); }
-    var r = Math.random();
+    var side = (Math.random() * 4) | 0, m = 70, x, y, h;
+    if (side === 0) { x = -m; y = rand(0.15, 0.85) * H; h = rand(-0.5, 0.5); }
+    else if (side === 1) { x = W + m; y = rand(0.15, 0.85) * H; h = Math.PI + rand(-0.5, 0.5); }
+    else if (side === 2) { x = rand(0.15, 0.85) * W; y = -m; h = Math.PI / 2 + rand(-0.5, 0.5); }
+    else { x = rand(0.15, 0.85) * W; y = H + m; h = -Math.PI / 2 + rand(-0.5, 0.5); }
+    var base = rand(70, 120) * SPEED;
     mosquitos.push({
-      x: x, y: y, h: h, speed: 0, base: rand(85, 150), size: rand(32, 42),
-      mode: r < 0.55 ? 0 : r < 0.78 ? 1 : 2,            // wander, a small loop, a zigzag
-      turn: 0, turnT: 0, nextTurn: clock + rand(0.3, 1.2),
-      loopUntil: 0, loopDir: 1, loopRate: 3,
-      zA: rand(1.6, 2.6), zF: rand(0.55, 1.0),
-      p1: rand(0, TAU), p2: rand(0, TAU), flap: rand(0, TAU), flapRate: rand(48, 62),
-      age: 0, life: rand(26, 46), entered: false, leaving: false
+      x: x, y: y, vx: Math.cos(h) * base, vy: Math.sin(h) * base, base: base, size: rand(78, 98),
+      state: 0, until: clock + rand(1.2, 2.6), th: h, thRate: rand(-0.5, 0.5), dartMul: 1,     // 0 cruise, 1 dart, 2 hover
+      dartP: rand(0.15, 0.5), hoverP: rand(0.12, 0.40),                                          // each one has its own temperament
+      bobF: rand(3.2, 6.2), bobA: rand(1.0, 3.0), ph: rand(0, TAU), flapF: rand(24, 32), flap: rand(0, TAU),
+      face: Math.cos(h) >= 0 ? 1 : -1, pitch: 0, kick: 0,
+      age: 0, life: rand(30, 52), entered: false, leaving: false
     });
-    // a loop-the-loop starts from wandering
-    if (mosquitos[mosquitos.length - 1].mode === 1) { var q = mosquitos[mosquitos.length - 1]; q.loopUntil = clock + rand(1.2, 2.0); q.loopDir = Math.random() < 0.5 ? -1 : 1; q.loopRate = rand(2.6, 3.8); }
+  }
+
+  function nextState(m) {
+    var r = Math.random();
+    if (r < m.hoverP) { m.state = 2; m.until = clock + rand(0.45, 1.5); }
+    else if (r < m.hoverP + m.dartP) {                // a quick burst, in a new direction
+      m.state = 1; m.until = clock + rand(0.18, 0.34); m.dartMul = rand(2.3, 3.3);
+      m.th = Math.atan2(m.vy, m.vx) + rand(-1.7, 1.7);
+      m.kick = (Math.cos(m.th) >= 0 ? 1 : -1) * rand(0.12, 0.26) * (Math.sin(m.th) >= 0 ? 1 : -1);
+    } else { m.state = 0; m.until = clock + rand(0.9, 2.8); m.th = Math.atan2(m.vy, m.vx) + rand(-1.2, 1.2); m.thRate = rand(-0.9, 0.9); }
   }
 
   function updateMosquito(m, dt) {
     m.age += dt;
-    // what it wants to do with its heading
-    if (m.mode === 1) {
-      if (clock < m.loopUntil) m.turnT = m.loopDir * m.loopRate;
-      else { m.mode = 0; m.nextTurn = clock; }
-    } else if (m.mode === 2) {
-      m.turnT = m.zA * Math.sin(clock * m.zF * TAU + m.p1);
-    }
-    if (m.mode === 0 && clock >= m.nextTurn) {
-      m.turnT = rand(-1.7, 1.7);
-      m.nextTurn = clock + rand(0.6, 2.2);
-      if (Math.random() < 0.10) { m.mode = 1; m.loopUntil = clock + rand(1.0, 1.9); m.loopDir = Math.random() < 0.5 ? -1 : 1; m.loopRate = rand(2.6, 3.8); }
-    }
-    m.turn += (m.turnT - m.turn) * (1 - Math.exp(-dt / 0.25));
-    m.h += m.turn * dt;
+    var cx = W / 2, cy = H / 2, dx = 0, dy = 0, tau = 0.45;
 
-    var cx = W / 2, cy = H / 2;
-    if (!m.entered && m.x > 24 && m.x < W - 24 && m.y > 24 && m.y < H - 24) m.entered = true;
-    if (!m.entered && m.age > 6) m.entered = true;
+    if (!m.entered && m.x > 40 && m.x < W - 40 && m.y > 40 && m.y < H - 40) m.entered = true;
+    if (!m.entered && m.age > 7) m.entered = true;
     if (m.age > m.life) m.leaving = true;
 
     if (m.leaving) {                                  // fly off, away from the middle
-      m.h += angDiff(m.h, Math.atan2(m.y - cy, m.x - cx)) * Math.min(1, dt * 2.2);
-    } else if (m.entered) {                           // stay on screen: a soft push back from the edges
-      var pad = 44;
-      var out = Math.max(pad - m.x, m.x - (W - pad), pad - m.y, m.y - (H - pad), 0);
-      if (out > 0) m.h += angDiff(m.h, Math.atan2(cy - m.y, cx - m.x)) * Math.min(1, out / 60) * Math.min(1, dt * 3.5);
-    }
-
-    var sp = m.base * SPEED * (0.8 + 0.28 * Math.sin(clock * 1.7 + m.p1) + 0.12 * Math.sin(clock * 4.1 + m.p2));
-    m.speed += (sp - m.speed) * (1 - Math.exp(-dt / 0.2));
-    m.x += Math.cos(m.h) * m.speed * dt;
-    m.y += Math.sin(m.h) * m.speed * dt;
-    m.flap += m.flapRate * (reduce ? 0.5 : 1) * dt;
-  }
-
-  /* a simple, readable mosquito: striped abdomen, thorax, head with a long proboscis, flapping wings, trailing legs */
-  function drawMosquito(c, m, scale, alpha) {
-    var S = m.size * scale, t = clock;
-    c.save();
-    c.globalAlpha = alpha;
-    c.translate(m.x, m.y + Math.sin(t * 38 + m.p2) * 0.7);   // a tiny buzz
-    c.rotate(m.h);
-
-    // legs
-    c.strokeStyle = "#2a2826";
-    c.lineWidth = Math.max(1, S * 0.03);
-    c.lineCap = "round";
-    var legA = [0.95, 1.55, 2.15];
-    for (var i = 0; i < 3; i++) {
-      for (var side = -1; side <= 1; side += 2) {
-        var a = legA[i] * side, w = Math.sin(t * 7 + i * 1.3 + side) * 0.18;
-        var kx = 0.03 * S + Math.cos(a) * 0.30 * S, ky = Math.sin(a) * 0.30 * S;
-        var ex = kx - 0.22 * S + w * S * 0.2, ey = ky + side * 0.20 * S + w * S * 0.3;
-        c.beginPath(); c.moveTo(0.03 * S, side * 0.05 * S); c.lineTo(kx, ky); c.lineTo(ex, ey); c.stroke();
+      var a = Math.atan2(m.y - cy, m.x - cx);
+      dx = Math.cos(a) * m.base * 1.5; dy = Math.sin(a) * m.base * 1.5; tau = 0.5;
+    } else if (!m.entered) {                          // coming in
+      dx = Math.cos(m.th) * m.base; dy = Math.sin(m.th) * m.base;
+    } else {
+      if (clock >= m.until) nextState(m);
+      if (m.state === 0) {                            // cruise: a lazy arc, speed that breathes
+        m.th += m.thRate * dt;
+        var sp = m.base * (0.78 + 0.25 * Math.sin(clock * 1.9 + m.ph));
+        dx = Math.cos(m.th) * sp; dy = Math.sin(m.th) * sp * 0.8; tau = 0.5;
+      } else if (m.state === 1) {                     // dart
+        dx = Math.cos(m.th) * m.base * m.dartMul; dy = Math.sin(m.th) * m.base * m.dartMul; tau = 0.09;
+      } else {                                        // hover: hang there, drifting very slowly
+        dx = Math.cos(clock * 0.7 + m.ph) * 9; dy = Math.sin(clock * 0.9 + m.ph) * 7; tau = 0.3;
+      }
+      var pad = 80, out = Math.max(pad - m.x, m.x - (W - pad), pad - m.y, m.y - (H - pad), 0);
+      if (out > 0) {                                  // stay in the room: a soft push away from the walls
+        var b = Math.atan2(cy - m.y, cx - m.x), k = Math.min(1, out / 90);
+        dx += Math.cos(b) * m.base * 1.7 * k; dy += Math.sin(b) * m.base * 1.7 * k;
+        if (m.state === 1) m.th = b;
       }
     }
+    var f = 1 - Math.exp(-dt / tau);
+    m.vx += (dx - m.vx) * f; m.vy += (dy - m.vy) * f;
+    m.x += m.vx * dt; m.y += m.vy * dt;
 
-    // wings
-    var fl = Math.sin(m.flap), wob = fl * 0.20;
-    c.fillStyle = "rgba(170, 182, 196, 0.38)";
-    c.strokeStyle = "rgba(70, 80, 92, 0.55)";
-    c.lineWidth = Math.max(0.8, S * 0.022);
-    for (var s2 = -1; s2 <= 1; s2 += 2) {
-      c.save();
-      c.translate(0.02 * S, s2 * 0.05 * S);
-      c.rotate(s2 * (0.85 + wob));
-      c.beginPath();
-      c.ellipse(-0.20 * S, 0, 0.27 * S, 0.075 * S * (0.65 + 0.35 * Math.abs(fl)), 0, 0, TAU);
-      c.fill(); c.stroke();
-      c.restore();
+    // body: turns around by squeezing, pitches with the climb, kicks into a dart
+    var tf = m.vx > 16 ? 1 : m.vx < -16 ? -1 : m.face >= 0 ? 1 : -1;
+    m.face += (tf - m.face) * (1 - Math.exp(-dt / 0.09));
+    m.kick *= Math.exp(-dt / 0.28);
+    var pt = Math.atan2(m.vy, Math.abs(m.vx) + 70) * 0.5 + m.kick + 0.05 * Math.sin(clock * 1.3 + m.ph);
+    m.pitch += (pt - m.pitch) * (1 - Math.exp(-dt / 0.16));
+    m.flap += TAU * m.flapF * (reduce ? 0.6 : 1) * dt * (1 + 0.15 * Math.sin(clock * 9 + m.ph));
+  }
+
+  /* ---- drawing: a mosquito from the side, drawn along its length S ------------------------------------------- */
+  function leg(c, S, hx, hy, a1, a2, a3, wob, w) {
+    var L1 = 0.27 * S, L2 = 0.36 * S, L3 = 0.30 * S;
+    var x1 = hx + Math.cos(a1) * L1, y1 = hy + Math.sin(a1) * L1;
+    var x2 = x1 + Math.cos(a2 + wob) * L2, y2 = y1 + Math.sin(a2 + wob) * L2;
+    var x3 = x2 + Math.cos(a3 + wob * 1.6) * L3, y3 = y2 + Math.sin(a3 + wob * 1.6) * L3;
+    c.lineWidth = w * 1.25; c.beginPath(); c.moveTo(hx, hy); c.lineTo(x1, y1); c.stroke();
+    c.lineWidth = w; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+    c.lineWidth = w * 0.7; c.beginPath(); c.moveTo(x2, y2); c.lineTo(x3, y3); c.stroke();
+  }
+
+  function wing(c, S, ang, alpha, k) {
+    c.save();
+    c.translate(0.005 * S, -0.095 * S);
+    c.rotate(ang);
+    c.scale(k, k);
+    c.beginPath();
+    c.moveTo(0, 0);
+    c.bezierCurveTo(0.10 * S, -0.075 * S, 0.46 * S, -0.075 * S, 0.66 * S, -0.004 * S);
+    c.bezierCurveTo(0.46 * S, 0.052 * S, 0.10 * S, 0.050 * S, 0, 0);
+    c.fillStyle = "rgba(205, 220, 236, " + (0.30 * alpha) + ")";
+    c.fill();
+    c.strokeStyle = "rgba(55, 66, 78, " + (0.50 * alpha) + ")";
+    c.lineWidth = Math.max(0.7, S * 0.007);
+    c.stroke();
+    c.beginPath(); c.moveTo(0.02 * S, 0); c.lineTo(0.60 * S, -0.004 * S);       // the main vein
+    c.strokeStyle = "rgba(55, 66, 78, " + (0.38 * alpha) + ")";
+    c.lineWidth = Math.max(0.6, S * 0.005);
+    c.stroke();
+    c.restore();
+  }
+
+  function drawMosquito(c, m, alpha, grow) {
+    var S = m.size * (grow || 1), t = clock, ph = m.ph;
+    var bob = Math.sin(t * m.bobF + ph) * m.bobA, jx = Math.sin(t * 31 + ph) * 0.5;
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(m.x + jx, m.y + bob);
+    c.scale(m.face, 1);
+    c.rotate(m.pitch);
+    c.lineCap = "round"; c.lineJoin = "round";
+
+    var wob0 = Math.sin(t * 2.6 + ph) * 0.12, wob1 = Math.sin(t * 2.9 + ph + 1.7) * 0.12, wob2 = Math.sin(t * 2.3 + ph + 3.1) * 0.14;
+    var base = Math.PI + 0.38, amp = 0.62, fl = Math.sin(m.flap);
+
+    // the legs and the wing on the far side, a little fainter
+    c.strokeStyle = "rgba(40, 35, 31, 0.5)";
+    leg(c, S, 0.09 * S, 0.06 * S, 0.50, 1.25, 1.70, wob0 + 0.1, S * 0.011);
+    leg(c, S, 0.01 * S, 0.07 * S, 1.30, 1.95, 2.30, wob1 + 0.1, S * 0.011);
+    leg(c, S, -0.06 * S, 0.07 * S, 2.05, 2.55, 2.85, wob2 + 0.1, S * 0.011);
+    wing(c, S, base + 0.16 + amp * 0.8 * Math.sin(m.flap + 0.9), 0.6, 0.92);
+
+    // the abdomen: long, thin, tapering, with pale bands, drooping a little
+    var N = 14, i, tt, cxs, cys, ws, top = [], bot = [];
+    for (i = 0; i <= N; i++) {
+      tt = i / N;
+      cxs = -0.09 * S - tt * 0.54 * S; cys = 0.012 * S + 0.055 * S * tt * tt;
+      ws = 0.056 * S * (1 - 0.58 * Math.pow(tt, 1.4)) + 0.010 * S;
+      top.push([cxs, cys - ws]); bot.push([cxs, cys + ws]);
+    }
+    c.beginPath(); c.moveTo(top[0][0], top[0][1]);
+    for (i = 1; i <= N; i++) c.lineTo(top[i][0], top[i][1]);
+    for (i = N; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
+    c.closePath();
+    var g = c.createLinearGradient(0, -0.07 * S, 0, 0.09 * S);
+    g.addColorStop(0, "#2a2420"); g.addColorStop(1, "#4a4038");
+    c.fillStyle = g; c.fill();
+    c.strokeStyle = "rgba(196, 188, 172, 0.55)";
+    c.lineWidth = 0.018 * S;
+    [0.30, 0.50, 0.70].forEach(function (b) {
+      var k = Math.round(b * N), tp = top[k], bt = bot[k];
+      c.beginPath(); c.moveTo(tp[0], tp[1] + 0.004 * S); c.lineTo(bt[0], bt[1] - 0.004 * S); c.stroke();
+    });
+    // the little balancing organ behind the thorax
+    c.strokeStyle = "rgba(40, 35, 31, 0.8)"; c.lineWidth = 0.008 * S;
+    c.beginPath(); c.moveTo(-0.07 * S, 0.01 * S); c.lineTo(-0.115 * S, 0.055 * S); c.stroke();
+    c.fillStyle = "#2a2420"; c.beginPath(); c.arc(-0.118 * S, 0.058 * S, 0.012 * S, 0, TAU); c.fill();
+
+    // thorax (humped), head, eye
+    c.fillStyle = "#352d28";
+    c.beginPath(); c.ellipse(0.03 * S, -0.018 * S, 0.125 * S, 0.105 * S, -0.1, 0, TAU); c.fill();
+    c.strokeStyle = "rgba(255, 255, 255, 0.13)"; c.lineWidth = 0.012 * S;
+    c.beginPath(); c.arc(0.025 * S, -0.02 * S, 0.092 * S, Math.PI * 1.12, Math.PI * 1.62); c.stroke();
+    c.fillStyle = "#221d1a";
+    c.beginPath(); c.arc(0.185 * S, 0.004 * S, 0.052 * S, 0, TAU); c.fill();
+    c.fillStyle = "#0f0d0c";
+    c.beginPath(); c.ellipse(0.195 * S, -0.006 * S, 0.030 * S, 0.034 * S, 0, 0, TAU); c.fill();
+
+    // the proboscis, long and straight, pointing a little down; two palps beside it; two feathery antennae
+    c.strokeStyle = "#1b1715";
+    c.lineWidth = 0.018 * S; c.beginPath(); c.moveTo(0.225 * S, 0.014 * S); c.lineTo(0.40 * S, 0.046 * S); c.stroke();
+    c.lineWidth = 0.011 * S; c.beginPath(); c.moveTo(0.40 * S, 0.046 * S); c.lineTo(0.62 * S, 0.087 * S); c.stroke();
+    c.lineWidth = 0.009 * S;
+    c.beginPath(); c.moveTo(0.215 * S, 0.026 * S); c.lineTo(0.37 * S, 0.062 * S); c.stroke();
+    c.beginPath(); c.moveTo(0.21 * S, -0.03 * S); c.quadraticCurveTo(0.27 * S, -0.10 * S, 0.37 * S, -0.125 * S); c.stroke();
+    c.beginPath(); c.moveTo(0.205 * S, -0.036 * S); c.quadraticCurveTo(0.25 * S, -0.115 * S, 0.33 * S, -0.158 * S); c.stroke();
+    c.lineWidth = 0.005 * S;
+    for (i = 1; i <= 5; i++) {
+      var ax = 0.215 * S + i * 0.032 * S, ay = -0.034 * S - i * 0.0185 * S - Math.sin(i) * 0.002 * S;
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(ax + 0.004 * S, ay - 0.026 * S); c.stroke();
     }
 
-    // abdomen, with pale bands
-    c.fillStyle = "#23211f";
-    c.beginPath(); c.ellipse(-0.36 * S, 0, 0.34 * S, 0.085 * S, 0, 0, TAU); c.fill();
-    c.strokeStyle = "#9a958a";
-    c.lineWidth = Math.max(1, S * 0.026);
-    for (var b = 0; b < 3; b++) {
-      var bx = -0.22 * S - b * 0.12 * S, bh = 0.07 * S * (1 - b * 0.16);
-      c.beginPath(); c.moveTo(bx, -bh); c.lineTo(bx, bh); c.stroke();
-    }
-    // thorax, head
-    c.fillStyle = "#2f2d2a";
-    c.beginPath(); c.ellipse(0.05 * S, 0, 0.16 * S, 0.11 * S, 0, 0, TAU); c.fill();
-    c.fillStyle = "#1a1918";
-    c.beginPath(); c.arc(0.25 * S, 0, 0.075 * S, 0, TAU); c.fill();
-    // proboscis and antennae
-    c.strokeStyle = "#151413";
-    c.lineWidth = Math.max(1, S * 0.032);
-    c.beginPath(); c.moveTo(0.30 * S, 0); c.lineTo(0.60 * S, 0.01 * S); c.stroke();
-    c.lineWidth = Math.max(0.8, S * 0.02);
-    c.beginPath(); c.moveTo(0.28 * S, -0.04 * S); c.lineTo(0.42 * S, -0.13 * S); c.moveTo(0.28 * S, 0.04 * S); c.lineTo(0.42 * S, 0.13 * S); c.stroke();
+    // the legs on the near side
+    c.strokeStyle = "rgba(34, 29, 26, 0.92)";
+    leg(c, S, 0.10 * S, 0.075 * S, 0.62, 1.40, 1.80, wob1, S * 0.013);
+    leg(c, S, 0.02 * S, 0.085 * S, 1.22, 1.85, 2.25, wob2, S * 0.013);
+    leg(c, S, -0.06 * S, 0.08 * S, 1.95, 2.50, 2.80, wob0, S * 0.013);
+
+    // the near wing: a blurred fan for the beat, and the wing itself at the current angle
+    var a0 = base + amp * fl;
+    wing(c, S, base - amp, 0.18, 1); wing(c, S, base, 0.18, 1); wing(c, S, base + amp, 0.18, 1);
+    wing(c, S, a0, 1, 1);
     c.restore();
   }
 
   /* ---------------------------------------------------------------- paint */
-  var growing = [], drops = [], pops = [], stains = [], dots = [];   // stains/dots: permanent, kept for redrawing on resize
+  var growing = [], drops = [], pops = [], runs = [];
+
+  function rBlob(n, wob) {                             // an uneven outline: a few soft lobes plus a little roughness
+    var p1 = rand(0, TAU), p2 = rand(0, TAU), p3 = rand(0, TAU), a1 = rand(0.10, 0.22), a2 = rand(0.06, 0.16), a3 = rand(0.04, 0.10), out = [];
+    for (var i = 0; i < n; i++) {
+      var a = i / n * TAU;
+      out.push(clamp(1 + a1 * Math.sin(2 * a + p1) + a2 * Math.sin(3 * a + p2) + a3 * Math.sin(5 * a + p3) + rand(-wob, wob), 0.55, 1.5));
+    }
+    return out;
+  }
 
   function makeSplat(x, y, color) {
-    var N = 16, rad = [], i;
-    for (i = 0; i < N; i++) rad.push(rand(0.72, 1.22));
-    var streaks = [], sats = [], ns = (rand(5, 9)) | 0, nt = (rand(5, 10)) | 0;
-    for (i = 0; i < ns; i++) streaks.push({ a: rand(0, TAU), len: rand(0.6, 1.7), w: rand(0.10, 0.20) });
-    for (i = 0; i < nt; i++) sats.push({ a: rand(0, TAU), d: rand(1.25, 2.1), r: rand(0.05, 0.16) });
-    return { nx: x / W, ny: y / H, r: rand(18, 34), color: color, alpha: rand(0.82, 0.97), rad: rad, streaks: streaks, sats: sats, age: 0 };
+    var phi = rand(0, TAU), r = rand(20, 36), i;
+    var lobes = [];                                    // small blobs fused to the main one
+    for (i = 0; i < (rand(2, 4) | 0); i++) { var la = phi + rand(-1.4, 1.4) + (Math.random() < 0.4 ? Math.PI : 0); lobes.push({ a: la, d: rand(0.65, 1.0), r: rand(0.32, 0.6), rad: rBlob(12, 0.1) }); }
+    var spikes = [], n = (rand(7, 12)) | 0;
+    for (i = 0; i < n; i++) {
+      var a = Math.random() < 0.6 ? phi + (Math.random() + Math.random() + Math.random() - 1.5) * 1.8 : rand(0, TAU);
+      var len = 0.35 + Math.pow(Math.random(), 2) * 2.0;
+      spikes.push({ a: a, len: len, w: rand(0.09, 0.2), bead: Math.random() < 0.55 ? rand(0.8, 1.3) : 0, br: rand(0.07, 0.15) });
+    }
+    var sats = [];
+    for (i = 0; i < (rand(14, 26) | 0); i++) {
+      var sa = Math.random() < 0.55 ? phi + rand(-1.1, 1.1) : rand(0, TAU);
+      sats.push({ a: sa, d: 1.3 + Math.pow(Math.random(), 1.2) * 1.9, r: 0.03 + Math.pow(Math.random(), 3) * 0.14 });
+    }
+    return { x: x, y: y, r: r, color: color, rad: rBlob(22, 0.07), lobes: lobes, spikes: spikes, sats: sats, age: 0 };
   }
 
   function blobPath(c, x, y, r, rad) {
@@ -195,59 +294,120 @@
     c.closePath();
   }
 
-  function drawSplat(c, sp, k) {
-    var x = sp.nx * W, y = sp.ny * H;
-    var g = k >= 1 ? 1 : (1 - Math.pow(1 - k, 3)) * 1.05;     // grows quickly, settles
-    var r = sp.r * g;
+  function drawSplat(c, sp, g) {
+    var x = sp.x, y = sp.y, r = sp.r * g;
     c.save();
-    c.globalAlpha = sp.alpha;
     c.fillStyle = sp.color;
-    c.strokeStyle = sp.color;
-    c.lineCap = "round";
     blobPath(c, x, y, r, sp.rad); c.fill();
-    // streaks and satellite drops, which reach further as it grows
-    sp.streaks.forEach(function (s) {                  // tapered splashes
-      var ca = Math.cos(s.a), sa = Math.sin(s.a), w = r * s.w * 1.5, e = r * (1 + s.len * 0.55);
-      var bx = x + ca * r * 0.7, by = y + sa * r * 0.7;
+    sp.lobes.forEach(function (l) { blobPath(c, x + Math.cos(l.a) * r * l.d, y + Math.sin(l.a) * r * l.d, r * l.r, l.rad); c.fill(); });
+    sp.spikes.forEach(function (s) {                   // splashes: tapered, thinning out, often ending in a bead
+      var ca = Math.cos(s.a), sa = Math.sin(s.a), w = r * s.w * 1.4, e = r * (1 + s.len * 0.62);
+      var bx = x + ca * r * 0.6, by = y + sa * r * 0.6;
+      var mx = x + ca * (r + (e - r) * 0.5), my = y + sa * (r + (e - r) * 0.5);
       c.beginPath();
       c.moveTo(bx - sa * w, by + ca * w);
-      c.quadraticCurveTo(x + ca * (r + (e - r) * 0.55) - sa * w * 0.35, y + sa * (r + (e - r) * 0.55) + ca * w * 0.35, x + ca * e, y + sa * e);
-      c.quadraticCurveTo(x + ca * (r + (e - r) * 0.55) + sa * w * 0.35, y + sa * (r + (e - r) * 0.55) - ca * w * 0.35, bx + sa * w, by - ca * w);
+      c.quadraticCurveTo(mx - sa * w * 0.4, my + ca * w * 0.4, x + ca * e, y + sa * e);
+      c.quadraticCurveTo(mx + sa * w * 0.4, my - ca * w * 0.4, bx + sa * w, by - ca * w);
       c.closePath(); c.fill();
+      if (s.bead) { c.beginPath(); c.arc(x + ca * (e + r * s.bead * 0.22), y + sa * (e + r * s.bead * 0.22), Math.max(1, r * s.br), 0, TAU); c.fill(); }
     });
     sp.sats.forEach(function (s) {
       c.beginPath(); c.arc(x + Math.cos(s.a) * r * s.d, y + Math.sin(s.a) * r * s.d, Math.max(0.8, r * s.r), 0, TAU); c.fill();
     });
-    // a lighter wet centre, so they are not all flat
-    c.globalAlpha = sp.color === "#151413" ? 0.10 : 0.20;
+    c.globalAlpha = sp.color === "#151413" ? 0.10 : 0.2;     // a small wet glint
     c.fillStyle = "#ffffff";
-    c.beginPath(); c.arc(x - r * 0.22, y - r * 0.24, r * 0.26, 0, TAU); c.fill();
+    c.beginPath(); c.ellipse(x - r * 0.25, y - r * 0.28, r * 0.24, r * 0.15, -0.6, 0, TAU); c.fill();
     c.restore();
   }
 
-  function drawDot(c, d) {
-    c.globalAlpha = d.a; c.fillStyle = d.color;
-    c.beginPath(); c.arc(d.nx * W, d.ny * H, d.r, 0, TAU); c.fill();
-    c.globalAlpha = 1;
-  }
-
-  function redrawStains() {
-    sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    sctx.clearRect(0, 0, W, H);
-    stains.forEach(function (sp) { drawSplat(sctx, sp, 1); });
-    dots.forEach(function (d) { drawDot(sctx, d); });
-  }
-
-  function burst(m) {
+  function splash(m) {
     var color = PALETTE[(Math.random() * PALETTE.length) | 0];
     var sp = makeSplat(m.x, m.y, color);
     growing.push(sp);
-    pops.push({ m: { x: m.x, y: m.y, h: m.h, size: m.size, p1: m.p1, p2: m.p2, flap: m.flap }, age: 0 });
-    var n = (rand(12, 20)) | 0;
-    for (var i = 0; i < n; i++) {
-      var a = rand(0, TAU), v = rand(110, 340);
-      drops.push({ x: m.x, y: m.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: rand(1.4, 4.4), color: color, age: 0, life: rand(0.26, 0.5) });
+    pops.push({ m: { x: m.x, y: m.y, vx: 0, vy: 0, size: m.size, face: m.face, pitch: m.pitch, ph: m.ph, bobF: 0, bobA: 0, flap: m.flap }, age: 0 });
+    var n = (rand(16, 26)) | 0;
+    for (var i = 0; i < n; i++) {                      // droplets of very different sizes, flying out, more to one side
+      var a = Math.random() < 0.5 ? sp.spikes[(Math.random() * sp.spikes.length) | 0].a + rand(-0.25, 0.25) : rand(0, TAU);
+      var big = Math.random() < 0.18, v = big ? rand(90, 210) : rand(140, 420);
+      drops.push({ x: m.x, y: m.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, r: big ? rand(3, 5.5) : rand(1.1, 3), color: color, age: 0, life: rand(0.22, 0.5) * (big ? 0.8 : 1) });
     }
+    startRuns(sp);
+  }
+
+  /* ---- the paint runs ---------------------------------------------------------------------------------------- */
+  var MAX_RUNS = 30;
+  function startRuns(sp) {
+    var n = (rand(3, 7)) | 0;
+    if (runs.length > 18) n = Math.max(1, n - 3);
+    for (var i = 0; i < n && runs.length < MAX_RUNS; i++) {
+      var dx = rand(-0.8, 0.8) * sp.r, thick = Math.random() < 0.2;
+      var y0 = sp.y + Math.sqrt(Math.max(0, 1 - (dx / sp.r) * (dx / sp.r))) * sp.r * 0.55;
+      var maxLen = sp.r * (1.2 + Math.pow(Math.random(), 1.4) * 7.5) * (reduce ? 0.6 : 1);
+      runs.push({
+        kind: 0, x0: sp.x + dx, x: sp.x + dx, y: y0, w: (thick ? rand(5, 8) : rand(2.2, 4.6)) * (sp.r / 28),
+        v0: rand(55, 130), vy: 0, len: 0, maxLen: maxLen, age: 0, delay: rand(0.2, 0.8), ph: rand(0, TAU),
+        pauseAt: rand(0.15, 0.7) * maxLen, paused: false, pauseT: 0, nextDrip: rand(0.25, 0.8) * maxLen, drips: 0,
+        color: sp.color, wc: 0
+      });
+    }
+  }
+
+  function bead(c, x, y, w, color) {                   // where a run stops, the paint has gathered
+    c.fillStyle = color;
+    c.beginPath(); c.ellipse(x, y + w * 0.15, w * 0.8, w * 1.0, 0, 0, TAU); c.fill();
+    c.fillStyle = "rgba(255,255,255,0.16)";
+    c.beginPath(); c.ellipse(x - w * 0.22, y - w * 0.05, w * 0.22, w * 0.34, 0, 0, TAU); c.fill();
+  }
+
+  function paintSegment(r, px, py) {
+    sctx.strokeStyle = r.color;
+    sctx.lineCap = "round";
+    sctx.lineWidth = r.wc;
+    sctx.beginPath(); sctx.moveTo(px, py); sctx.lineTo(r.x, r.y); sctx.stroke();
+    sctx.strokeStyle = "rgba(255,255,255,0.09)";      // a thin wet shine along the run
+    sctx.lineWidth = Math.max(0.6, r.wc * 0.22);
+    sctx.beginPath(); sctx.moveTo(px - r.wc * 0.2, py); sctx.lineTo(r.x - r.wc * 0.2, r.y); sctx.stroke();
+  }
+
+  function updateRuns(dt) {
+    for (var i = runs.length - 1; i >= 0; i--) {
+      var r = runs[i];
+      r.age += dt;
+      if (r.age < r.delay) continue;
+      var u = r.len / r.maxLen, px = r.x, py = r.y, step;
+      if (r.kind === 0) {
+        var pulse = 0.55 + 0.45 * Math.pow(Math.sin(r.age * 1.7 + r.ph), 2);
+        var tail = u > 0.8 ? Math.max(0, 1 - (u - 0.8) / 0.2) : 1;                   // it slows down as it runs out
+        var v = r.v0 * pulse * tail * (0.5 + 0.5 * (1 - u));
+        if (r.pauseT > 0) { r.pauseT -= dt; v = 0; r.w += dt * 0.7; }                 // it stops, and the paint piles up
+        else if (!r.paused && r.len > r.pauseAt) { r.paused = true; r.pauseT = rand(0.4, 1.1); }
+        step = v * dt;
+        r.len += step; r.y += step;
+        r.x = r.x0 + Math.sin(r.len * 0.045 + r.ph) * r.w * 0.35;
+        r.wc = r.w * (0.72 + 0.42 * u);
+        if (r.drips < 2 && r.len > r.nextDrip && runs.length < MAX_RUNS) {            // a drop lets go and keeps falling
+          r.drips++; r.nextDrip = r.len + rand(0.25, 0.7) * r.maxLen;
+          runs.push({ kind: 1, x: r.x, y: r.y, w: r.wc * rand(0.55, 0.85), vy: rand(20, 50), len: 0, maxLen: rand(26, 90), age: 0, delay: 0, color: r.color, wc: 0 });
+        }
+        paintSegment(r, px, py);
+        if ((v < 1.2 && r.pauseT <= 0 && u > 0.5) || r.len >= r.maxLen) { bead(sctx, r.x, r.y, r.wc, r.color); runs.splice(i, 1); }
+      } else {
+        r.vy += 300 * dt;
+        step = r.vy * dt;
+        r.len += step; r.y += step;
+        r.wc = r.w * (1 - 0.35 * r.len / r.maxLen);
+        paintSegment(r, px, py);
+        if (r.len >= r.maxLen) { bead(sctx, r.x, r.y, r.wc * 0.9, r.color); runs.splice(i, 1); }
+      }
+    }
+  }
+
+  /* ---- bursts ------------------------------------------------------------------------------------------------ */
+  var GROW = 0.2, SETTLE = 1.4;
+  function growth(age) {                              // a quick expansion with a small overshoot, then a slow creep
+    if (age < GROW) { var k = age / GROW, c1 = 1.9; return 1 + (c1 + 1) * Math.pow(k - 1, 3) + c1 * Math.pow(k - 1, 2); }
+    var q = Math.min(1, (age - GROW) / (SETTLE - GROW));
+    return 1 + 0.07 * (1 - Math.pow(1 - q, 2));
   }
 
   function updateFx(dt) {
@@ -255,39 +415,34 @@
     for (i = growing.length - 1; i >= 0; i--) {
       var sp = growing[i];
       sp.age += dt;
-      if (sp.age >= 0.22) {                            // done growing: commit it to the permanent layer
-        drawSplat(sctx, sp, 1);
-        stains.push(sp);
-        growing.splice(i, 1);
-      }
+      if (sp.age >= SETTLE) { drawSplat(sctx, sp, growth(SETTLE)); growing.splice(i, 1); }   // done: it becomes part of the permanent layer
     }
     for (i = drops.length - 1; i >= 0; i--) {
       var d = drops[i];
       d.age += dt;
-      var drag = Math.exp(-dt * 5.5);
-      d.vx *= drag; d.vy *= drag;
+      var drag = Math.exp(-dt * 5.2);
+      d.vx *= drag; d.vy = d.vy * drag + 60 * dt;       // a little weight
       d.x += d.vx * dt; d.y += d.vy * dt;
-      if (d.age >= d.life) {                           // lands as a small dot, which stays
-        var dot = { nx: d.x / W, ny: d.y / H, r: d.r * 0.8, color: d.color, a: 0.92 };
-        drawDot(sctx, dot);
-        dots.push(dot);
+      if (d.age >= d.life) {                           // lands as a small splash that stays; a big one may run a little
+        sctx.fillStyle = d.color; sctx.globalAlpha = 0.93;
+        sctx.beginPath(); sctx.ellipse(d.x, d.y, d.r * 0.85, d.r * 0.7, rand(0, Math.PI), 0, TAU); sctx.fill();
+        sctx.globalAlpha = 1;
+        if (d.r > 3.2 && runs.length < MAX_RUNS - 2) runs.push({ kind: 1, x: d.x, y: d.y, w: d.r * 0.7, vy: rand(10, 25), len: 0, maxLen: rand(10, 34), age: 0, delay: rand(0.1, 0.5), color: d.color, wc: 0 });
         drops.splice(i, 1);
       }
     }
-    for (i = pops.length - 1; i >= 0; i--) {
-      pops[i].age += dt;
-      if (pops[i].age > 0.1) pops.splice(i, 1);
-    }
+    for (i = pops.length - 1; i >= 0; i--) { pops[i].age += dt; if (pops[i].age > 0.1) pops.splice(i, 1); }
+    updateRuns(dt);
   }
 
   function drawFx() {
-    var i;
-    growing.forEach(function (sp) { drawSplat(fctx, sp, sp.age / 0.22); });
+    growing.forEach(function (sp) { drawSplat(fctx, sp, growth(sp.age)); });
     mosquitos.forEach(function (m) { drawMosquito(fctx, m, 1, 1); });
-    pops.forEach(function (p) { var k = p.age / 0.1; drawMosquito(fctx, p.m, 1 + k * 0.45, 1 - k); });
-    drops.forEach(function (d) {
+    pops.forEach(function (p) { var k = p.age / 0.1; drawMosquito(fctx, p.m, 1 - k, 1 + k * 0.35); });
+    drops.forEach(function (d) {                       // flying drops are stretched along their motion
+      var sp = Math.hypot(d.vx, d.vy), ang = Math.atan2(d.vy, d.vx), st = 1 + Math.min(1.6, sp / 380);
       fctx.fillStyle = d.color;
-      fctx.beginPath(); fctx.arc(d.x, d.y, d.r * (1 - 0.35 * d.age / d.life), 0, TAU); fctx.fill();
+      fctx.beginPath(); fctx.ellipse(d.x, d.y, d.r * st, d.r * (1 - 0.3 * d.age / d.life), ang, 0, TAU); fctx.fill();
     });
   }
 
@@ -295,8 +450,8 @@
   function hit(px, py) {
     var best = -1, bd = 1e9;
     for (var i = 0; i < mosquitos.length; i++) {
-      var m = mosquitos[i], r = Math.max(28, m.size * 0.85);
-      var dx = px - (m.x - Math.cos(m.h) * m.size * 0.12), dy = py - (m.y - Math.sin(m.h) * m.size * 0.12), d = dx * dx + dy * dy;
+      var m = mosquitos[i], r = Math.max(34, m.size * 0.5);
+      var dx = px - (m.x - m.face * m.size * 0.1), dy = py - (m.y + 2), d = dx * dx + dy * dy;
       if (d < r * r && d < bd) { bd = d; best = i; }
     }
     return best;
@@ -306,8 +461,7 @@
   fxCv.addEventListener("pointerdown", function (e) {
     var p = pos(e), i = hit(p[0], p[1]);
     if (i < 0) return;
-    var m = mosquitos.splice(i, 1)[0];
-    burst(m);
+    splash(mosquitos.splice(i, 1)[0]);
   });
 
   var overOne = false;
@@ -326,11 +480,17 @@
     clock += dt;
     tick();
 
-    if (clock >= nextSpawn && mosquitos.length < maxMosquitos) { spawn(); nextSpawn = clock + rand(1.0, 2.8); }
+    if (clock >= nextSpawn && mosquitos.length < maxMosquitos) { spawn(); nextSpawn = clock + rand(1.2, 3.2); }
+    for (var a = 0; a < mosquitos.length; a++) {        // they keep a little distance from each other
+      for (var b = a + 1; b < mosquitos.length; b++) {
+        var p = mosquitos[a], q = mosquitos[b], ex = q.x - p.x, ey = q.y - p.y, ed = Math.sqrt(ex * ex + ey * ey) || 1, min = 90;
+        if (ed < min) { var f = (min - ed) / min * 260 * dt; p.vx -= ex / ed * f; p.vy -= ey / ed * f; q.vx += ex / ed * f; q.vy += ey / ed * f; }
+      }
+    }
     for (var i = mosquitos.length - 1; i >= 0; i--) {
       var m = mosquitos[i];
       updateMosquito(m, dt);
-      if (m.leaving && (m.x < -90 || m.x > W + 90 || m.y < -90 || m.y > H + 90)) mosquitos.splice(i, 1);
+      if (m.leaving && (m.x < -120 || m.x > W + 120 || m.y < -120 || m.y > H + 120)) mosquitos.splice(i, 1);
     }
     updateFx(dt);
 
